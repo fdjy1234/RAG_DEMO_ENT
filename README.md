@@ -192,6 +192,33 @@ dotnet build web-frontend
 dotnet test tests/RagDemo.Web.Tests
 ```
 
-## 6. 離線內網部署提醒
+## 6. 保險業公開資訊觀測站條款自動下載與匯入
+
+本系統內建保險業公開資訊觀測站（`https://ins-info.ib.gov.tw`）條款批次下載與 RAG 轉入工具，支援輸入 **8 碼公司統編**（例如新光產物 `03458403`）自動辨識產險/壽險、掃描全部商品分頁、下載條款 PDF（支援斷點續傳與 SQLite 清單紀錄），並批次解析寫入 Qdrant 向量庫。
+
+### 6.1 透過 Web UI 操作
+開啟 `http://localhost:5000/insurance`：
+1. 輸入 8 碼統編（或由官方 52 家產/壽險公司下拉選單選取）。
+2. 選擇執行模式（下載並匯入 RAG / 僅下載 / 僅匯入）、部門標籤與並發下載數。
+3. 點擊「開始同步」，即時監控掃描、下載與向量化進度。
+
+### 6.2 透過命令列腳本（Host CLI，無額外相依套件）
+```powershell
+# 列出官方 52 家產險/壽險公司與統編
+py scripts/sync_insurance_clauses.py --list-companies
+
+# 測試前 10 筆商品
+py scripts/sync_insurance_clauses.py --uid 03458403 --max-products 10
+
+# 下載並匯入該統編全部條款（支援中斷後續傳）
+py scripts/sync_insurance_clauses.py --uid 03458403 --concurrency 6
+
+# 僅查詢本機已同步統計
+py scripts/sync_insurance_clauses.py --uid 03458403 --status-only
+```
+
+下載的原始條款檔案與 SQLite 同步紀錄位於 `./data/insurance_clauses/<統編>/`。
+
+## 7. 離線內網部署提醒
 
 首次使用 Docling 解析 PDF 時，會自動從 Hugging Face 下載 IBM Docling 版面分析與 TableFormer 模型（約數百 MB）。若部署環境為完全離線內網，可於 `rag-service/Dockerfile` 的建置階段預先下載模型並固定 `HF_HOME` 快取路徑，或透過 Docker Volume 掛載已核准的本地模型快取目錄。

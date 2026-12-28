@@ -231,4 +231,83 @@ public sealed class RagApiClientTests
         Assert.Equal(HttpStatusCode.BadGateway, ex.StatusCode);
         Assert.Contains("無法連線至 LLM", ex.Message);
     }
+
+    [Fact]
+    public async Task GetInsuranceCompaniesAsync_ParsesCompanyList()
+    {
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """[{"uid":"03458403","name":"新光產物保險股份有限公司","company_type":"property"}]""",
+                    Encoding.UTF8,
+                    "application/json")
+            }));
+
+        var client = CreateClient(handler);
+        var companies = await client.GetInsuranceCompaniesAsync();
+
+        Assert.Equal("/api/v1/insurance/companies", handler.LastRequest?.RequestUri?.AbsolutePath);
+        var item = Assert.Single(companies);
+        Assert.Equal("03458403", item.Uid);
+        Assert.Equal("property", item.CompanyType);
+    }
+
+    [Fact]
+    public async Task StartGetAndCancelInsuranceJobAsync_CallExpectedEndpoints()
+    {
+        const string jobJson = """
+            {
+              "job_id": "job-1",
+              "uid": "03458403",
+              "company_name": "新光產物保險股份有限公司",
+              "company_type": "property",
+              "dept_id": "general",
+              "mode": "download_and_ingest",
+              "status": "running",
+              "phase": "downloading",
+              "total_pages": 334,
+              "scanned_pages": 334,
+              "total_products": 3337,
+              "downloaded_count": 10,
+              "already_downloaded_count": 0,
+              "no_clause_count": 0,
+              "download_failed_count": 0,
+              "ingested_count": 0,
+              "skipped_ingest_count": 0,
+              "ingest_failed_count": 0,
+              "total_chunks": 0,
+              "current_item": "下載中",
+              "started_at": "2026-12-28T10:00:00+00:00",
+              "updated_at": "2026-12-28T10:00:05+00:00",
+              "finished_at": null,
+              "error_message": null,
+              "recent_errors": []
+            }
+            """;
+
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(jobJson, Encoding.UTF8, "application/json")
+            }));
+
+        var client = CreateClient(handler);
+
+        var started = await client.StartInsuranceSyncAsync(new InsuranceSyncRequest("03458403"));
+        Assert.Equal(HttpMethod.Post, handler.LastRequest?.Method);
+        Assert.Equal("/api/v1/insurance/sync", handler.LastRequest?.RequestUri?.AbsolutePath);
+        Assert.Contains("03458403", handler.LastRequestBody);
+        Assert.Equal("job-1", started.JobId);
+
+        var fetched = await client.GetInsuranceJobAsync("job-1");
+        Assert.Equal(HttpMethod.Get, handler.LastRequest?.Method);
+        Assert.Equal("/api/v1/insurance/jobs/job-1", handler.LastRequest?.RequestUri?.AbsolutePath);
+        Assert.Equal(3337, fetched.TotalProducts);
+
+        var cancelled = await client.CancelInsuranceJobAsync("job-1");
+        Assert.Equal(HttpMethod.Post, handler.LastRequest?.Method);
+        Assert.Equal("/api/v1/insurance/jobs/job-1/cancel", handler.LastRequest?.RequestUri?.AbsolutePath);
+        Assert.Equal("job-1", cancelled.JobId);
+    }
 }

@@ -169,6 +169,14 @@
                                                             <div class="d-flex align-items-center flex-wrap gap-2">
                                                                 <span class="fw-semibold text-dark">@citation.Filename</span>
                                                                 <span class="badge @citDept.BadgeCssClass">@citDept.Id</span>
+                                                                @if (!string.IsNullOrWhiteSpace(citation.CompanyName))
+                                                                {
+                                                                    <span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">@citation.CompanyName</span>
+                                                                }
+                                                                @if (!string.IsNullOrWhiteSpace(citation.ProductCode))
+                                                                {
+                                                                    <span class="badge bg-light text-dark border font-monospace">@citation.ProductCode</span>
+                                                                }
                                                                 @if (citation.PageNumber.HasValue)
                                                                 {
                                                                     <span class="badge bg-light text-dark border">第 @citation.PageNumber 頁</span>
@@ -268,6 +276,7 @@
 
     private static readonly string[] SampleQuestions =
     [
+        "新光產物汽車車體損失保險颱風、地震、洪水附加條款的自負額與退費規定為何？",
         "差旅報帳與住宿補貼有哪些規定？",
         "保額超過三千萬需要哪些核保體檢與財力證明？",
         "發生 P1 資安事件的通報時限與特權帳號規範為何？"
