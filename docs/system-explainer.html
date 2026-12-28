@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>企業知識庫問答圖解</title>
+<meta name="claude:search" content="互動圖解，說明企業 RAG 知識庫問答系統怎麼運作。讀者切換部門身分、選或輸入問題，看哪些文件段落被權限擋下、哪些被取用、回答引用了哪裡；另可試文件匯入與保險條款同步流程。白底，深藍與洋紅的放射狀圖。也可稱 RAG explainer、系統介紹頁。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:wght@400;600&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#eceef2);--soft:light-dark(#505867,#a9b1bf);--line:light-dark(#cfd4dc,#363d4a);--blue:light-dark(#0b4f8a,#7db8ec);--red:light-dark(#c1121f,#ff7b7f);--wash:light-dark(#eaf1f8,#17212d);--on:light-dark(#fff,#0f1217);--band:light-dark(#0b4f8a,#0a3157)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 Literata,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+h1,h2{font-family:Literata,"Noto Serif TC","Songti TC",serif;font-weight:600;line-height:1.2;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.6vw,50px)}h2{font-size:clamp(26px,3.2vw,36px)}h3{font-size:17px;margin:0 0 4px}
+p{margin:0;max-width:42em}code{overflow-wrap:anywhere;font-size:.9em}
+section>div,header>div{max-width:1240px;margin:auto}
+section,header{padding:clamp(32px,4.5vw,68px) max(5vw,16px)}
+header{padding-bottom:24px}header p{margin-top:12px;font-size:17px}
+.lead{margin:10px 0 26px;color:var(--soft)}
+button,input,select{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:8px 14px}
+button{cursor:pointer;text-align:start;line-height:1.4}
+button:hover{border-color:var(--blue)}
+button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:var(--on)}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+label,.lab{display:block;font-weight:700;font-size:15px;margin-bottom:6px}
+small,.note{font-size:14px;color:var(--soft)}
+
+/* 主圖 */
+#lab{padding-top:0}
+#lab>div{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:auto 1fr;gap:24px 48px;grid-template-areas:"fig ctl" "fig ans"}
+#ctl{grid-area:ctl;display:grid;gap:18px;align-content:start}#fig{grid-area:fig}#ans{grid-area:ans}
+#ask{display:flex;gap:8px;margin-top:8px}#ask input{flex:1;font-size:16px}
+#map{display:block;width:100%;overflow:visible}
+#map text{font:500 14px "Noto Sans TC","PingFang TC",sans-serif;fill:var(--ink)}
+.dot{cursor:pointer;transition:transform .7s cubic-bezier(.3,.8,.3,1)}
+.dot circle{fill:var(--blue);transition:fill .3s}
+.dot .hit{fill:transparent}.dot text{fill:var(--on)!important;font-weight:700!important;text-anchor:middle}
+.dot.pick circle:not(.hit){fill:var(--red)}
+.dot.lock circle:not(.hit){fill:var(--bg);stroke:var(--soft);stroke-width:1.5;stroke-dasharray:3 3}
+.dot:focus-visible{outline:none}.dot:focus-visible circle:not(.hit),.dot.on circle:not(.hit){stroke:var(--ink);stroke-width:3;stroke-dasharray:none}
+#steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:14px 0 12px}
+#steps button{border:0;border-top:4px solid var(--line);border-radius:0;background:none;color:var(--soft);padding:8px 8px 8px 0;font-size:15px}
+#steps button.done{border-color:var(--blue);color:var(--ink)}#steps button[aria-pressed=true]{border-color:var(--red);color:var(--ink);font-weight:700}
+#cap{min-height:5.1em}
+#peek{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;min-height:8em}
+#ans h3{font-size:20px}#say{min-height:7em;margin:8px 0 16px}#say p+p{margin-top:8px}
+sup{color:var(--red);font-weight:700;font-size:13px;margin-inline-start:2px}
+details{border-top:1px solid var(--line)}summary{cursor:pointer;min-height:44px;padding:9px 0;display:flex;gap:10px;align-items:baseline}
+summary::-webkit-details-marker{display:none}summary b{color:var(--red);flex:none;width:1.2em}summary span{flex:1}summary small{flex:none}
+details p{padding:0 0 14px 2.1em;font-size:15px;white-space:pre-line}
+
+/* 匯入 */
+#in{background:var(--wash)}
+#in button,#in select{background:var(--bg)}#in button[aria-pressed=true]{background:var(--blue)}
+.two{display:flex;flex-wrap:wrap;gap:18px 40px;margin-bottom:28px}
+#flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px;list-style:none;padding:0;margin:0}
+#flow li{border-top:4px solid var(--blue);padding-top:12px;font-size:15px}
+#flow li.stop{border-color:var(--red)}#flow li.off{opacity:.45;border-color:var(--line)}
+#flow pre{margin:8px 0 0;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* 條款同步 */
+#sync{background:var(--band);color:#fff}#sync .lead,#sync .note{color:#dbe8f5}
+#sync button{background:transparent;border-color:#8fb4d6;color:#fff}#sync button[aria-pressed=true]{background:#fff;border-color:#fff;color:#0b3a66}
+#sync :focus-visible{outline-color:#fff}
+#run{margin:26px 0 18px;display:grid;gap:4px}
+#run div{display:grid;grid-template-columns:11em minmax(0,1fr);gap:20px;padding:14px 18px;background:#ffffff1f}
+#run div.off{background:none;outline:1px dashed #8fb4d6;outline-offset:-1px;color:#c4d8ea}
+#run b{font-size:18px}
+
+/* 架構 */
+#arch ul{list-style:none;padding:0;margin:26px 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 48px}
+#arch li:nth-child(-n+2){grid-row:span 2}
+#arch li{position:relative;border:1.5px solid var(--blue);padding:16px;font-size:15px}
+#arch li:not(:first-child)::before{content:"";position:absolute;top:50%;inset-inline-end:100%;width:48px;border-top:1.5px solid var(--blue)}
+#arch strong{display:block;font-size:18px}#arch li small{display:block;margin-bottom:8px}
+#lim{border-top:1px solid var(--line)}
+#lim dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 48px;margin:26px 0 0}
+#lim dt{font-weight:700;font-size:18px;color:var(--red)}#lim dd{margin:4px 0 0}
+@media(max-width:860px){#lab>div{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"ctl" "fig" "ans"}
+#flow{grid-template-columns:repeat(2,minmax(0,1fr))}#arch ul{grid-template-columns:minmax(0,1fr);gap:20px}
+#arch li:nth-child(n){grid-row:auto}#arch li:not(:first-child)::before{top:-21px;inset-inline:32px auto;width:0;height:20px;border-top:0;border-inline-start:1.5px solid var(--blue)}#arch li:last-child::before{display:none}}
+@media(max-width:560px){#flow,#lim dl{grid-template-columns:minmax(0,1fr)}#run div{grid-template-columns:minmax(0,1fr);gap:2px}#steps button{font-size:14px}#cap{min-height:7em}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><div>
+<h1>問公司文件一個問題，只從你有權看的段落找答案</h1>
+<p>這套系統把內部規章、作業程序和保險條款變成可以直接發問的知識庫。每個回答都附上出處，而且不同部門問同一題，能用到的文件不一樣。換個身分試試看。</p>
+</div></header>
+
+<section id="lab"><div>
+<div id="ctl">
+  <div><span class="lab">你的身分</span><div class="row" id="who"></div></div>
+  <div><span class="lab">問題</span><div class="row" id="qs"></div>
+  <form id="ask"><input id="q" aria-label="自己輸入問題" autocomplete="off"><button>查詢</button></form></div>
+  <div><label for="k">取用段落數（Top-K）</label><select id="k"><option value="3">3 段</option><option value="5">5 段</option><option value="8">8 段</option></select></div>
+</div>
+<div id="fig">
+  <svg id="map" role="group" aria-label="問題在圓心，文件段落在四周，越靠近圓心代表內容越相近"></svg>
+  <div id="steps"></div>
+  <p id="cap" aria-live="polite"></p>
+  <button id="play">從頭播放</button>
+  <div id="peek" aria-live="polite"></div>
+</div>
+<div id="ans">
+  <h3>系統回答</h3>
+  <div id="say" aria-live="polite"></div>
+  <span class="lab" id="cn"></span><div id="cites"></div>
+  <p class="note" style="margin-top:14px">本頁是離線示範：內容取自專案的四份範例文件，回答是預先依文件寫好的；相近程度以字詞重疊估算。正式系統用嵌入模型計算向量、由語言模型作答，段落切法和排名會有差異。</p>
+</div>
+</div></section>
+
+<section id="in"><div>
+<h2>文件先被拆段、貼上部門標籤，才能被問到</h2>
+<p class="lead">選一個檔案和部門，看它進入知識庫時發生什麼事。</p>
+<div class="two"><div><span class="lab">檔案</span><div class="row" id="files"></div></div>
+<div><label for="tag">歸屬部門</label><select id="tag"><option value="general">公開規章（general）</option><option value="underwriting">核保部（underwriting）</option><option value="it">資訊部（it）</option></select></div></div>
+<ol id="flow"></ol>
+</div></section>
+
+<section id="sync"><div>
+<h2>保險條款不必一份份上傳，輸入統編就能整批抓</h2>
+<p class="lead">系統會到「保險業公開資訊觀測站」，依 8 碼公司統編找出該公司的全部商品，下載條款並匯入知識庫。選執行模式，看哪些階段會跑。</p>
+<div class="row" id="modes"></div>
+<div id="run"></div>
+<p class="note">進度記在本機的 SQLite 清單，中斷後重跑會略過已完成的項目。執行中可以隨時取消，也能只取前幾筆商品試跑。</p>
+</div></section>
+
+<section id="arch"><div>
+<h2>背後是三個容器，加一個可更換的模型服務</h2>
+<ul>
+<li><strong>網頁介面</strong><small>.NET 10 Blazor，埠 5000</small>三個頁面：智能問答、知識庫管理、保險條款同步。</li>
+<li><strong>RAG 服務</strong><small>FastAPI，埠 8000</small>用 Docling 解析文件，用 LlamaIndex 切段、檢索並組合提示詞。</li>
+<li><strong>向量資料庫</strong><small>Qdrant，埠 6333</small>存放每個段落的向量、原文與部門標籤，查詢時一併過濾。</li>
+<li><strong>模型服務</strong><small>任何 OpenAI 相容端點</small>由 RAG 服務呼叫。預設連本機 Ollama：<code>gemma3:12b</code> 作答，<code>nomic-embed-text</code> 算向量。改設定即可換成其他服務。</li>
+</ul>
+<p class="note" style="margin-top:20px">模型跑在自家機器時，文件內容不會送出去；若改接雲端 API，匯入時的文件全文、提問和取用的段落都會傳給該供應商。</p>
+</div></section>
+
+<section id="lim"><div>
+<h2>這是概念驗證，正式使用前還缺這些</h2>
+<dl>
+<div><dt>沒有登入驗證</dt><dd>部門身分是使用者自己從選單挑的，後端直接相信。過濾機制是真的，但要接上公司帳號才擋得住人。</dd></div>
+<div><dt>文件管理沒有權限區分</dt><dd>任何能連到系統的人都看得到全部文件清單，也能上傳和刪除。</dd></div>
+<div><dt>不會記得上一題</dt><dd>每次提問都獨立處理。追問「那經理呢？」時，模型不知道前面在談什麼。</dd></div>
+<div><dt>一定會湊滿段落</dt><dd>檢索沒有設最低相近門檻，不相關的段落也可能列在引用裡。能否老實說「查無規定」，取決於模型是否遵守提示。</dd></div>
+</dl>
+</div></section>
+
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const D={general:'公開規章',underwriting:'核保部',it:'資訊部'};
+const F={e:'general_expense_policy.md',l:'general_leave_policy.pdf',u:'underwriting_guidelines.docx',s:'it_security_sop.txt'};
+// 段落：id、部門、檔案、頁碼、標題、內文
+const C=[
+['e1','general','e',0,'報帳時限','差旅報帳：出差返國或費用發生後 15 個工作日內必須於財務系統提交報帳單。超過 15 個工作日未送件者，須填寫逾期說明書並加簽部門主管核准；超過 60 日原則上不予核銷。'],
+['e2','general','e',0,'膳食與住宿補貼標準','國內出差膳食雜費定額為每人每日新台幣 800 元，免檢據核銷；行程未滿 4 小時減半。住宿費用實報實銷，每晚上限依職級：G1–G4 台北/新北/新竹 NT$3,200、其他縣市 NT$2,600;G5–G7 為 NT$4,200 與 NT$3,400;G8–G10 為 NT$5,500 與 NT$4,200。'],
+['e3','general','e',0,'核決權限與簽核流程','費用報帳依單筆總金額分級簽核：10,000 元以下由直屬部門主管核准；10,001 至 50,000 元送處長/協理級核准；超過 50,000 元須加簽副總經理，並檢附三家比價單或專案核准簽呈。'],
+['e4','general','e',0,'交通費報支原則','跨縣市出差優先搭乘高鐵標準車廂或台鐵自強號，須檢附票根。計程車單趟超過 NT$500 須註明起訖地點與公務事由。自行開車每公里補貼 NT$4。'],
+['l1','general','l',1,'工作時間與彈性出勤','標準上班時間為週一至週五 09:00 至 18:00，採 30 分鐘彈性上下班。得於 08:30 至 09:30 間刷卡到勤。'],
+['l2','general','l',1,'請假申請程序','事假與特休應於預定休假日前 3 個工作日於人資系統提出申請。病假應於當日上午 10:00 前通知直屬主管，返工後 2 個工作日內補辦手續；連續超過 2 日須附診斷證明書。'],
+['l3','general','l',2,'假別天數與給薪標準','特別休假（特休）滿半年 3 日、滿一年 7 日，全薪。病假每年 30 日內半薪。事假每年 14 日內不給薪。婚假 8 日全薪。喪假依親等 3 至 8 日全薪。'],
+['l4','general','l',2,'特別休假遞延規則','年度未休完之特休假得遞延至次一年度使用，次年底仍未休畢者由公司折算工資發給。'],
+['s1','it','s',0,'P1 重大資安事件','P1 資安事件的通報時限：必須於 30 分鐘內完成初步確認並通報資訊安全長（CISO）及資訊部副總。同時啟動緊急應變指揮中心，每 2 小時提交處置進度；結案後 5 個工作日內產出根因分析報告。'],
+['s2','it','s',0,'P2、P3 事件','P2 高風險事件必須於 2 小時內通報資安維運團隊主管，4 小時內完成主機隔離與證據留存。P3 一般異常事件於 1 個工作日內建立工單。'],
+['s3','it','s',0,'PAM 特權帳號與破窗輪替','最高權限的特權帳號一律納入 PAM 密碼保險箱託管。緊急破窗帳號申請須附變更單號或事件單號並經雙人覆核；使用後每 4 小時強制輪替一次密碼。'],
+['s4','it','s',0,'特權操作稽核','所有特權操作須開啟全程螢幕錄影與指令稽核日誌，日誌保存不得少於 3 年，並定期匯送至 SIEM 平台封存。'],
+['u1','underwriting','u',0,'核保審核原則','累計壽險死亡保額達新台幣 1,500 萬元以上之新契約案件，須啟動財務核保與高階體檢雙重審查，並由資深核保師覆核。'],
+['u2','underwriting','u',0,'保額分級體檢與財力證明','保額三千萬(NT$30,000,000)以上：核保體檢為靜止心電圖、全套生化血液檢查與胸部 X 光；財力證明為近兩年綜合所得稅核定通知書與財務報告書；由核保部協理與再保會簽。'],
+['u3','underwriting','u',0,'再保險通報與異常控管','單一被保險人累計風險保額超過新台幣 3,000 萬元，須於 2 個工作日內向再保險部送出臨時分保照會。未取得完整心電圖與財力證明前，不得先行核發保單。']
+].map(([id,d,f,p,t,x])=>({id,d,f,p,t,x}));
+// 預設問題：每句回答綁定它所依據的段落；該段落沒被取用，就不能說
+const Q=[
+['保額超過三千萬需要哪些核保體檢與財力證明？',[['u2','體檢需做靜止心電圖、全套生化血液檢查與胸部 X 光。財力證明需備近兩年綜合所得稅核定通知書與財務報告書，並由核保部協理與再保會簽。'],['u3','另須在 2 個工作日內向再保險部送出臨時分保照會，文件齊全前不得核發保單。']]],
+['發生 P1 資安事件的通報時限與特權帳號規範為何？',[['s1','須在 30 分鐘內完成初步確認，並通報資訊安全長及資訊部副總。之後每 2 小時提交一次處置進度。'],['s3','特權帳號一律由 PAM 託管。緊急破窗帳號須雙人覆核，使用後每 4 小時強制輪替密碼。']]],
+['差旅報帳與住宿補貼有哪些規定？',[['e1','費用發生後 15 個工作日內要送出報帳單，超過 60 日原則上不予核銷。'],['e2','膳食雜費每日 NT$800，免附單據。住宿實報實銷，一般專員在台北、新北、新竹每晚上限 NT$3,200，其他縣市 NT$2,600。']]],
+['特休沒休完可以遞延嗎？',[['l4','可以，未休完的特休能遞延到次一年度；到次年底仍沒休完，由公司折算工資發給。'],['l3','特休天數為滿半年 3 日、滿一年 7 日，之後依年資遞增。']]]
+];
+const S={q:Q[0][0],who:'general',k:3,file:0,tag:'general',mode:0};let st=4,on=null,timer=0,R=[];
+
+// 相近程度：以二字詞的 IDF 加權涵蓋率估算
+const grams=s=>{const t=s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,''),g=new Set();for(let i=0;i<t.length-1;i++)g.add(t.slice(i,i+2));if(t.length===1)g.add(t);return g};
+C.forEach(c=>c.g=grams(c.t+' '+c.x));
+const idf=g=>Math.log(1+C.length/(.5+C.filter(c=>c.g.has(g)).length));
+function search(){const g=[...grams(S.q)],w=g.map(idf),sum=w.reduce((a,b)=>a+b,0)||1;
+ C.forEach(c=>{c.s=g.reduce((a,b,i)=>a+(c.g.has(b)?w[i]:0),0)/sum;c.ok=c.d==='general'||c.d===S.who});
+ R=C.filter(c=>c.ok).sort((a,b)=>b.s-a.s).slice(0,S.k)}
+
+// 放射圖
+const m=$('map'),NS='http://www.w3.org/2000/svg',gap=1,slots=C.length+3*gap;
+let n=0,prev='';const arcs={};
+C.forEach(c=>{if(c.d!==prev){if(prev)n+=gap;prev=c.d;arcs[c.d]=[n,n]}c.i=n++;arcs[c.d][1]=n});
+const mid=(arcs.general[0]+arcs.general[1]-1)/2,ang=i=>((i-mid)/slots)*2*Math.PI-Math.PI/2;
+m.innerHTML='<defs><pattern id="hat" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V8" stroke="var(--line)" stroke-width="2"/></pattern></defs><g id="bgd"></g><g id="lines"></g><g id="dots"></g>';
+C.forEach(c=>{const g=document.createElementNS(NS,'g');g.setAttribute('class','dot');g.setAttribute('tabindex','0');g.setAttribute('role','button');
+ g.innerHTML='<circle class="hit" r="19"/><circle r="11"/><text dy="5"></text>';c.el=g;$('dots').append(g);
+ g.onclick=()=>{on=c.id;draw();peek()};g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();g.onclick()}}});
+function draw(){
+ const W=m.clientWidth||600,H=Math.min(W,600),cx=W/2,cy=H/2,O=H/2-26,I=58,P=(r,a)=>[(cx+r*Math.cos(a)).toFixed(1),(cy+r*Math.sin(a)).toFixed(1)];
+ m.setAttribute('viewBox',`0 0 ${W} ${H}`);m.style.height=H+'px';
+ let b='';
+ for(const d in arcs){const a=ang(arcs[d][0]-.75),z=ang(arcs[d][1]-.25),big=z-a>Math.PI?1:0,lock=st>1&&d!=='general'&&d!==S.who,down=d!=='general',r=O+(down?20:9);
+  b+=`<path d="M${P(I-18,a)}L${P(O,a)}A${O} ${O} 0 ${big} 1 ${P(O,z)}L${P(I-18,z)}A${I-18} ${I-18} 0 ${big} 0 ${P(I-18,a)}Z" fill="${lock?'url(#hat)':'var(--wash)'}"/>`;
+  b+=`<path id="p-${d}" fill="none" d="${down?`M${P(r,z)}A${r} ${r} 0 ${big} 0 ${P(r,a)}`:`M${P(r,a)}A${r} ${r} 0 ${big} 1 ${P(r,z)}`}"/><text><textPath href="#p-${d}" startOffset="50%" text-anchor="middle">${D[d]}${lock?'（無權限）':''}</textPath></text>`}
+ b+=[.33,.66].map(f=>`<circle cx="${cx}" cy="${cy}" r="${I+(O-I)*f}" fill="none" stroke="var(--line)"/>`).join('');
+ b+=`<circle cx="${cx}" cy="${cy}" r="30" fill="var(--ink)"/><text x="${cx}" y="${cy+5}" text-anchor="middle" style="fill:var(--bg);font-weight:700">問題</text>`;
+ $('bgd').innerHTML=b;
+ const top=Math.max(...C.map(c=>c.s))||1;let l='';
+ C.forEach(c=>{const r=I+(O-I-16)*(1-c.s/top),[x,y]=P(r,ang(c.i)),rk=R.indexOf(c),pick=st>2&&rk>=0,lock=st>1&&!c.ok;
+  c.el.style.transform=`translate(${x}px,${y}px)`;c.el.setAttribute('class','dot'+(pick?' pick':'')+(lock?' lock':'')+(on===c.id?' on':''));
+  c.el.lastChild.textContent=pick?rk+1:'';c.el.setAttribute('aria-label',`${D[c.d]}:${c.t}${pick?'，第 '+(rk+1)+' 相近':''}${lock?'，無權限':''}`);
+  if(pick)l+=`<path d="M${P(30,ang(c.i))}L${x} ${y}" stroke="var(--red)" stroke-width="2"/>`});
+ $('lines').innerHTML=l}
+
+const src=c=>F[c.f]+(c.p?` 第 ${c.p} 頁`:'');
+function peek(){const c=C.find(c=>c.id===on);
+ $('peek').innerHTML=!c?'<p class="note">點任何一個圓點，看它是哪份文件的哪一段。</p>':!c.ok&&st>1?`<h3>${c.t}</h3><p>屬於${D[c.d]}的內部文件。以目前身分查詢時，資料庫不會回傳這一段，模型完全看不到。</p>`:`<h3>${c.t}</h3><p>${c.x}</p><small>${src(c)}</small>`}
+
+const names=['問題轉成向量','依部門過濾','取最近的段落','只憑段落作答'];
+function caption(){const no=C.filter(c=>!c.ok),best=[...C].sort((a,b)=>b.s-a.s)[0];
+ return [`問題和文件段落都被換算成一串數字，意思越相近，距離越近。目前最靠近圓心的是「${best.t}」。`,
+ no.length?`查詢時就帶著部門條件，資料庫直接排除 ${no.length} 段沒有權限的內容。${best.ok?'':'最相關的那段也在其中，所以不會外洩。'}`:'',
+ `在剩下的段落中，取最接近問題的 ${R.length} 段。編號就是相近順序。`,
+ '模型只收到這幾段原文和你的問題，並被要求：找不到依據就明說查無規定，不可自行編造。'][st-1]}
+function answer(){
+ if(st<4){$('say').innerHTML='<p class="note">還沒走到作答這一步。</p>'}
+ else{const q=Q.find(q=>q[0]===S.q);
+  if(!q)$('say').innerHTML=`<p>這是你自己輸入的問題，本頁沒有連接語言模型，所以不產生回答。正式系統會把下方 ${R.length} 段原文交給模型整理。</p>`;
+  else{const a=q[1].filter(([id])=>R.some(c=>c.id===id));
+   $('say').innerHTML=a.length?a.map(([id,t])=>`<p>${t}<sup>[${R.findIndex(c=>c.id===id)+1}]</sup></p>`).join(''):`<p><strong>查無相關規定。</strong></p><p>以「${D[S.who]}」身分能查到的文件裡，沒有這題的依據。下方列出的是有權限範圍內最接近的段落，但都答不了這題。</p>`}}
+ $('cn').textContent=st<3?'':`引用來源(${R.length})`;
+ $('cites').innerHTML=st<3?'':R.map((c,i)=>`<details><summary><b>${i+1}</b><span>${c.t}</span><small>${D[c.d]}</small></summary><p>${c.x}\n<small>${src(c)}</small></p></details>`).join('')}
+
+const btns=(id,a,cur,fn)=>{$(id).innerHTML=a.map((t,i)=>`<button type="button" aria-pressed="${i===cur}">${t}</button>`).join('');[...$(id).children].forEach((b,i)=>b.onclick=()=>{fn(i);$(id).children[i].focus()})};
+function view(){draw();$('cap').textContent=caption();answer();peek();
+ btns('steps',names,st-1,i=>{stop();st=i+1;view()});[...$('steps').children].forEach((b,i)=>b.classList.toggle('done',i<st-1))}
+const stop=()=>{clearInterval(timer);timer=0;$('play').textContent='從頭播放'};
+$('play').onclick=()=>{if(timer)return stop();st=1;view();$('play').textContent='停止播放';timer=setInterval(()=>{st++;view();if(st>3)stop()},2600)};
+function lab(){stop();st=4;search();const ids=Object.keys(D);
+ btns('who',Object.values(D).map((t,i)=>i?t:'一般員工'),ids.indexOf(S.who),i=>{S.who=ids[i];lab()});
+ btns('qs',Q.map(q=>q[0]),Q.findIndex(q=>q[0]===S.q),i=>{S.q=Q[i][0];$('q').value='';lab()});
+ $('k').value=S.k;view()}
+$('q').placeholder='例如：計程車費怎麼報？';
+$('ask').onsubmit=e=>{e.preventDefault();const v=$('q').value.trim();if(v){S.q=v;lab()}else $('q').focus()};
+$('k').onchange=e=>{S.k=+e.target.value;lab()};
+
+// 匯入
+const files=[
+['差旅報帳規章.md','純文字，直接讀取，不需解析。'],
+['請假辦法.pdf','交給 IBM Docling 辨識版面，逐頁轉成 Markdown，表格的欄列會保留。'],
+['核保指引.docx','交給 IBM Docling 轉成 Markdown，表格的欄列會保留。'],
+['掃描合約.pdf','掃描檔沒有文字層。須先開啟 OCR 設定（DOCLING_DO_OCR，預設關閉），由 Tesseract 辨識中英文。',1],
+['業績報表.xlsx','不支援的格式。只收 PDF、DOCX、TXT、MD，系統會退回並說明原因。',2]];
+function ingest(){btns('files',files.map(f=>f[0]),S.file,i=>{S.file=i;ingest()});$('tag').value=S.tag;
+ const [name,how,bad]=files[S.file],who=S.tag==='general'?'所有人都能查到。':`只有${D[S.tag]}能查到。`;
+ const L=[['讀懂檔案',how],['拆成段落','先依標題分節，太長的再切成每段最多 512 個 token，前後段重疊 64 個，避免句子被切斷後失去上下文。'],
+ ['貼上標籤',`每段都記下出處與部門。${who}<pre>dept_id: ${S.tag}\nfilename: ${esc(name)}\npage_number: ${/pdf$/.test(name)?1:'無'}</pre>`],['存進資料庫','嵌入模型替每段算出向量，連同原文和標籤存入 Qdrant，立刻可以被問到。']];
+ $('flow').innerHTML=L.map(([t,x],i)=>`<li class="${bad?i?'off':'stop':''}"><h3>${t}</h3>${bad&&i?(bad===2?'不會執行。':'未開啟 OCR 時，沒有可用的文字能處理。'):x}</li>`).join('')}
+$('tag').onchange=e=>{S.tag=e.target.value;ingest()};
+
+// 條款同步
+const ph=[['掃描商品','用統編辨識產險或壽險公司，翻完所有商品分頁，列出清單。'],['下載條款','同時下載多份條款檔案，預設 6 個並行。沒有條款附件的商品會另外註記。'],['匯入知識庫','逐份擷取文字、拆段、貼上公司與商品標籤後寫入。PDF 先用快速擷取，幾乎抓不到文字時才改用 Docling。']];
+const modes=[['下載並匯入',[1,1,1]],['僅下載',[1,1,0]],['僅匯入',[0,0,1]]];
+function sync(){btns('modes',modes.map(x=>x[0]),S.mode,i=>{S.mode=i;sync()});
+ $('run').innerHTML=ph.map(([t,x],i)=>modes[S.mode][1][i]?`<div><b>${t}</b><span>${x}</span></div>`:`<div class="off"><b>${t}</b><span>${i<2?'略過，使用先前已下載的檔案。':'略過，檔案留在本機，之後再匯入。'}</span></div>`).join('')}
+
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({...S,typed:$('q').value}));
+const start=d=>{const {typed,...o}=d||{};Object.assign(S,o);lab();ingest();sync();if(typed)$('q').value=typed;const ro=new ResizeObserver(draw);ro.observe(m)};
+hot?.ready?hot.ready(start):start(hot?.data);
+}
+</script>
+</body>
+</html>
