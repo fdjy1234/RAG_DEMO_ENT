@@ -82,7 +82,14 @@
     protected override async Task OnInitializedAsync()
     {
         await CheckHealthAsync();
-        _pollTask = PollHealthLoopAsync(_cts.Token);
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _pollTask = PollHealthLoopAsync(_cts.Token);
+        }
     }
 
     private async Task PollHealthLoopAsync(CancellationToken token)
