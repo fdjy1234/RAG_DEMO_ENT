@@ -1,0 +1,139 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject RagApiClient ApiClient
+
+<div class="page">
+    <aside class="sidebar">
+        <NavMenu />
+    </aside>
+
+    <main class="main-shell">
+        <header class="top-row px-4">
+            <div class="d-flex align-items-center gap-2">
+                <span class="fw-semibold text-dark top-title">Enterprise RAG 知識庫問答系統</span>
+                <span class="badge bg-light text-secondary border d-none d-md-inline-flex">權限隔離 Demo</span>
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+                <div class="health-pill @HealthPillCss" title="@HealthTooltip">
+                    <span class="status-dot @StatusDotCss"></span>
+                    <span class="health-label">@HealthLabel</span>
+                    @if (!string.IsNullOrWhiteSpace(_health.LlmModel))
+                    {
+                        <span class="health-model d-none d-lg-inline">@_health.LlmModel</span>
+                    }
+                </div>
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary"
+                        disabled="@_checking"
+                        @onclick="CheckHealthAsync"
+                        title="重新檢測後端連線狀態">
+                    @(_checking ? "檢測中..." : "重新檢測")
+                </button>
+            </div>
+        </header>
+
+        <article class="content px-4 py-3">
+            @Body
+        </article>
+    </main>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    發生未預期的錯誤。
+    <a href="." class="reload">重新整理</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    private HealthResponse _health = new("checking", false, string.Empty);
+    private bool _checking;
+    private readonly CancellationTokenSource _cts = new();
+    private Task? _pollTask;
+
+    private string HealthLabel => _health.Status switch
+    {
+        "checking" => "檢測後端中...",
+        "ok" when _health.QdrantConnected => "後端與 Qdrant 正常",
+        "ok" or "degraded" => "Qdrant 未連線",
+        _ => "後端未連線"
+    };
+
+    private string HealthPillCss => _health.Status switch
+    {
+        "checking" => "health-checking",
+        "ok" when _health.QdrantConnected => "health-ok",
+        "ok" or "degraded" => "health-warn",
+        _ => "health-offline"
+    };
+
+    private string StatusDotCss => _health.Status switch
+    {
+        "checking" => "dot-checking",
+        "ok" when _health.QdrantConnected => "dot-ok",
+        "ok" or "degraded" => "dot-warn",
+        _ => "dot-offline"
+    };
+
+    private string HealthTooltip => string.IsNullOrWhiteSpace(_health.LlmModel)
+        ? $"狀態: {_health.Status} | Qdrant: {_health.QdrantConnected}"
+        : $"狀態: {_health.Status} | Qdrant: {_health.QdrantConnected} | 模型: {_health.LlmModel}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await CheckHealthAsync();
+        _pollTask = PollHealthLoopAsync(_cts.Token);
+    }
+
+    private async Task PollHealthLoopAsync(CancellationToken token)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                await CheckHealthAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Layout disposed cleanly.
+        }
+    }
+
+    private async Task CheckHealthAsync()
+    {
+        if (_checking || _cts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _checking = true;
+        try
+        {
+            var result = await ApiClient.GetHealthAsync(_cts.Token);
+            if (!_cts.IsCancellationRequested)
+            {
+                _health = result;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation on disposal.
+        }
+        finally
+        {
+            _checking = false;
+            if (!_cts.IsCancellationRequested)
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

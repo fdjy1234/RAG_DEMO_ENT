@@ -1,0 +1,347 @@
+@page "/"
+@page "/chat"
+@inject RagApiClient ApiClient
+@inject MarkdownRenderer Markdown
+
+<PageTitle>智能問答 - Enterprise RAG</PageTitle>
+
+<div class="d-flex flex-column gap-3 chat-container">
+    <!-- Department Role Simulator Bar -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-body py-3">
+            <div class="row g-3 align-items-center">
+                <div class="col-md-4">
+                    <label for="deptSelect" class="form-label small fw-semibold text-secondary mb-1">
+                        模擬使用者部門身分
+                    </label>
+                    <select id="deptSelect"
+                            class="form-select"
+                            @bind="_selectedDeptId"
+                            disabled="@_isSending">
+                        @foreach (var dept in DepartmentCatalog.All)
+                        {
+                            <option value="@dept.Id">@dept.DisplayName</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="topKSelect" class="form-label small fw-semibold text-secondary mb-1">
+                        檢索切片數 (Top-K)
+                    </label>
+                    <select id="topKSelect"
+                            class="form-select"
+                            @bind="_topK"
+                            disabled="@_isSending">
+                        <option value="3">3 筆</option>
+                        <option value="5">5 筆</option>
+                        <option value="8">8 筆</option>
+                    </select>
+                </div>
+
+                <div class="col-md-6 d-flex flex-column flex-sm-row align-items-sm-end justify-content-between gap-2">
+                    <div>
+                        <div class="small fw-semibold text-secondary mb-1">Qdrant 權限過濾範圍</div>
+                        <span class="badge filter-scope-badge @CurrentDept.BadgeCssClass">
+                            @CurrentDept.FilterExpression
+                        </span>
+                    </div>
+                    @if (_messages.Count > 0)
+                    {
+                        <button type="button"
+                                class="btn btn-sm btn-outline-secondary"
+                                disabled="@_isSending"
+                                @onclick="ClearConversation">
+                            清除對話
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Error Banner -->
+    @if (!string.IsNullOrWhiteSpace(_errorMessage))
+    {
+        <div class="alert alert-danger alert-dismissible d-flex align-items-start gap-2 mb-0" role="alert">
+            <span class="fw-semibold">查詢失敗：</span>
+            <span class="flex-grow-1">@_errorMessage</span>
+            <button type="button"
+                    class="btn-close"
+                    aria-label="關閉"
+                    @onclick="() => _errorMessage = null"></button>
+        </div>
+    }
+
+    <!-- Conversation Stream -->
+    <div class="card border-0 shadow-sm flex-grow-1">
+        <div class="card-body d-flex flex-column gap-3 chat-history">
+            @if (_messages.Count == 0)
+            {
+                <div class="empty-state text-center py-5 px-3">
+                    <div class="empty-icon mx-auto mb-3">
+                        <svg width="28" height="28" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                            <path d="M8 1a5 5 0 0 0-5 5v1h1a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a6 6 0 1 1 12 0v6a2.5 2.5 0 0 1-2.5 2.5H9.366a1 1 0 0 1-.866.5h-1a1 1 0 1 1 0-2h1a1 1 0 0 1 .866.5H11.5A1.5 1.5 0 0 0 13 12h-1a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h1V6a5 5 0 0 0-5-5"/>
+                        </svg>
+                    </div>
+                    <h2 class="h5 fw-semibold text-dark mb-2">歡迎使用企業 RAG 知識庫問答</h2>
+                    <p class="text-secondary small mb-4 mx-auto" style="max-width: 560px;">
+                        請在上方切換「模擬使用者部門」，系統將透過 Qdrant Metadata Filter 嚴格限制僅能檢索
+                        <strong>公開規章（general）</strong> 與 <strong>該部門授權文件</strong>。
+                    </p>
+                    <div class="d-flex flex-wrap justify-content-center gap-2">
+                        @foreach (var sample in SampleQuestions)
+                        {
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-primary rounded-pill px-3"
+                                    disabled="@_isSending"
+                                    @onclick="() => UseSampleQuestion(sample)">
+                                @sample
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                @foreach (var msg in _messages)
+                {
+                    if (msg.IsUser)
+                    {
+                        <div class="d-flex justify-content-end">
+                            <div class="chat-bubble-user">
+                                <div class="d-flex align-items-center justify-content-end gap-2 mb-1">
+                                    <span class="badge bg-light text-primary bg-opacity-75 small">
+                                        @DepartmentCatalog.Resolve(msg.DeptId).ShortLabel
+                                    </span>
+                                    <span class="small opacity-75">您 · @msg.Timestamp.ToString("HH:mm")</span>
+                                </div>
+                                <div class="user-text">@msg.Text</div>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        var deptInfo = DepartmentCatalog.Resolve(msg.DeptId);
+                        var isExpanded = _expandedMessageIds.Contains(msg.Id);
+                        <div class="d-flex justify-content-start">
+                            <div class="chat-bubble-ai w-100">
+                                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2 pb-2 border-bottom">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="fw-semibold text-primary">AI 助理</span>
+                                        <span class="badge @deptInfo.BadgeCssClass">查詢身分：@deptInfo.ShortLabel</span>
+                                    </div>
+                                    <span class="small text-secondary">@msg.Timestamp.ToString("HH:mm")</span>
+                                </div>
+
+                                <div class="markdown-body">
+                                    @((MarkupString)Markdown.ToHtml(msg.Text))
+                                </div>
+
+                                <div class="citations-section mt-3 pt-2 border-top">
+                                    <button type="button"
+                                            class="btn btn-sm btn-light border d-inline-flex align-items-center gap-2"
+                                            aria-expanded="@isExpanded.ToString().ToLowerInvariant()"
+                                            @onclick="() => ToggleCitations(msg.Id)">
+                                        <span class="citation-chevron @(isExpanded ? "expanded" : "")">▸</span>
+                                        <span class="fw-medium">引用來源 (Citations)</span>
+                                        <span class="badge rounded-pill @(msg.Citations.Count > 0 ? "bg-primary" : "bg-secondary")">
+                                            @msg.Citations.Count
+                                        </span>
+                                    </button>
+
+                                    @if (isExpanded)
+                                    {
+                                        <div class="mt-2 d-flex flex-column gap-2">
+                                            @if (msg.Citations.Count == 0)
+                                            {
+                                                <div class="small text-secondary fst-italic px-2 py-1">
+                                                    本次查詢在目前部門權限範圍內無符合的引用文件切片。
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var citation in msg.Citations)
+                                                {
+                                                    var citDept = DepartmentCatalog.Resolve(citation.DeptId);
+                                                    <div class="citation-card">
+                                                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-1">
+                                                            <div class="d-flex align-items-center flex-wrap gap-2">
+                                                                <span class="fw-semibold text-dark">@citation.Filename</span>
+                                                                <span class="badge @citDept.BadgeCssClass">@citDept.Id</span>
+                                                                @if (citation.PageNumber.HasValue)
+                                                                {
+                                                                    <span class="badge bg-light text-dark border">第 @citation.PageNumber 頁</span>
+                                                                }
+                                                            </div>
+                                                            <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle font-monospace">
+                                                                Score: @citation.Score.ToString("F2")
+                                                            </span>
+                                                        </div>
+                                                        <div class="citation-snippet">@citation.Snippet</div>
+                                                    </div>
+                                                }
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                }
+            }
+
+            @if (_isSending)
+            {
+                <div class="d-flex justify-content-start">
+                    <div class="chat-bubble-ai d-inline-flex align-items-center gap-2 text-secondary">
+                        <span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span>
+                        <span>正在依「@CurrentDept.ShortLabel」權限檢索 Qdrant 並產生回答...</span>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Quick Prompts (compact while chatting) + Input Composer -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-body py-3">
+            @if (_messages.Count > 0)
+            {
+                <div class="d-flex flex-wrap gap-1 mb-2">
+                    @foreach (var sample in SampleQuestions)
+                    {
+                        <button type="button"
+                                class="btn btn-sm btn-outline-secondary py-0 px-2 small"
+                                disabled="@_isSending"
+                                @onclick="() => UseSampleQuestion(sample)">
+                            @sample
+                        </button>
+                    }
+                </div>
+            }
+
+            <EditForm Model="_composer" OnValidSubmit="SendAsync">
+                <div class="d-flex flex-column flex-md-row gap-2 align-items-md-end">
+                    <div class="flex-grow-1">
+                        <label for="questionInput" class="visually-hidden">輸入問題</label>
+                        <textarea id="questionInput"
+                                  class="form-control"
+                                  rows="2"
+                                  placeholder="請輸入您想查詢的企業規章或部門文件問題..."
+                                  disabled="@_isSending"
+                                  @bind="_composer.Question"
+                                  @bind:event="oninput"></textarea>
+                    </div>
+                    <button type="submit"
+                            class="btn btn-primary px-4 py-2 text-nowrap"
+                            disabled="@(_isSending || string.IsNullOrWhiteSpace(_composer.Question))">
+                        @if (_isSending)
+                        {
+                            <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                            <span>處理中</span>
+                        }
+                        else
+                        {
+                            <span>送出提問</span>
+                        }
+                    </button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed class ComposerModel
+    {
+        public string Question { get; set; } = string.Empty;
+    }
+
+    private sealed record ChatMessage(
+        Guid Id,
+        bool IsUser,
+        string DeptId,
+        string Text,
+        IReadOnlyList<CitationItem> Citations,
+        DateTime Timestamp);
+
+    private static readonly string[] SampleQuestions =
+    [
+        "差旅報帳與住宿補貼有哪些規定？",
+        "保額超過三千萬需要哪些核保體檢與財力證明？",
+        "發生 P1 資安事件的通報時限與特權帳號規範為何？"
+    ];
+
+    private readonly ComposerModel _composer = new();
+    private readonly List<ChatMessage> _messages = [];
+    private readonly HashSet<Guid> _expandedMessageIds = [];
+
+    private string _selectedDeptId = "general";
+    private int _topK = 5;
+    private bool _isSending;
+    private string? _errorMessage;
+
+    private DepartmentInfo CurrentDept => DepartmentCatalog.Resolve(_selectedDeptId);
+
+    private void UseSampleQuestion(string sample)
+    {
+        _composer.Question = sample;
+        _errorMessage = null;
+    }
+
+    private void ToggleCitations(Guid messageId)
+    {
+        if (!_expandedMessageIds.Add(messageId))
+        {
+            _expandedMessageIds.Remove(messageId);
+        }
+    }
+
+    private void ClearConversation()
+    {
+        _messages.Clear();
+        _expandedMessageIds.Clear();
+        _errorMessage = null;
+    }
+
+    private async Task SendAsync()
+    {
+        var question = _composer.Question.Trim();
+        if (string.IsNullOrWhiteSpace(question) || _isSending)
+        {
+            return;
+        }
+
+        _errorMessage = null;
+        _composer.Question = string.Empty;
+        var deptAtSend = _selectedDeptId;
+
+        _messages.Add(new ChatMessage(Guid.NewGuid(), true, deptAtSend, question, [], DateTime.Now));
+        _isSending = true;
+
+        try
+        {
+            var response = await ApiClient.ChatAsync(new ChatRequest(question, deptAtSend, _topK));
+            _messages.Add(new ChatMessage(
+                Guid.NewGuid(),
+                false,
+                deptAtSend,
+                response.Answer,
+                response.Citations,
+                DateTime.Now));
+        }
+        catch (RagApiException ex)
+        {
+            _errorMessage = ex.Message;
+        }
+        catch (HttpRequestException ex)
+        {
+            _errorMessage = $"無法連線至後端 rag-service：{ex.Message}";
+        }
+        finally
+        {
+            _isSending = false;
+        }
+    }
+}

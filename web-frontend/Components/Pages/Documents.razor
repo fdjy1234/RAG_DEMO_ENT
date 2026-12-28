@@ -1,0 +1,359 @@
+@page "/documents"
+@inject RagApiClient ApiClient
+
+<PageTitle>知識庫管理 - Enterprise RAG</PageTitle>
+
+<div class="d-flex flex-column gap-3">
+    <div>
+        <h1 class="h4 fw-bold text-dark mb-1">知識庫管理</h1>
+        <p class="text-secondary small mb-0">
+            上傳企業文件（支援 <code>.pdf</code>、<code>.docx</code>、<code>.txt</code>、<code>.md</code>），由 IBM Docling 轉為結構化 Markdown 並寫入 Qdrant 向量庫。
+        </p>
+    </div>
+
+    <!-- Upload Card -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white border-bottom py-3">
+            <h2 class="h6 fw-semibold mb-0">上傳與匯入新文件</h2>
+        </div>
+        <div class="card-body">
+            @if (!string.IsNullOrWhiteSpace(_uploadSuccess))
+            {
+                <div class="alert alert-success alert-dismissible" role="alert">
+                    @_uploadSuccess
+                    <button type="button" class="btn-close" aria-label="關閉" @onclick="() => _uploadSuccess = null"></button>
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(_uploadError))
+            {
+                <div class="alert alert-danger alert-dismissible" role="alert">
+                    @_uploadError
+                    <button type="button" class="btn-close" aria-label="關閉" @onclick="() => _uploadError = null"></button>
+                </div>
+            }
+
+            <div class="row g-3 align-items-end">
+                <div class="col-md-5">
+                    <label for="fileUpload" class="form-label small fw-semibold text-secondary">
+                        選擇文件（單檔上限 50 MB）
+                    </label>
+                    <InputFile id="fileUpload"
+                               class="form-control"
+                               accept=".pdf,.docx,.txt,.md"
+                               disabled="@_isUploading"
+                               OnChange="HandleFileSelected" />
+                </div>
+
+                <div class="col-md-4">
+                    <label for="uploadDept" class="form-label small fw-semibold text-secondary">
+                        部門權限分類
+                    </label>
+                    <select id="uploadDept"
+                            class="form-select"
+                            @bind="_uploadDeptId"
+                            disabled="@_isUploading">
+                        @foreach (var dept in DepartmentCatalog.All)
+                        {
+                            <option value="@dept.Id">@dept.DisplayName</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-md-3">
+                    <button type="button"
+                            class="btn btn-primary w-100"
+                            disabled="@(_isUploading || _selectedFile is null)"
+                            @onclick="UploadAsync">
+                        @if (_isUploading)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>解析匯入中...</span>
+                        }
+                        else
+                        {
+                            <span>上傳並建立索引</span>
+                        }
+                    </button>
+                </div>
+            </div>
+
+            @if (_selectedFile is not null && !_isUploading)
+            {
+                <div class="small text-secondary mt-2">
+                    已選擇：<strong>@_selectedFile.Name</strong>（@FormatFileSize(_selectedFile.Size)）
+                </div>
+            }
+
+            @if (_isUploading)
+            {
+                <div class="alert alert-info d-flex align-items-center gap-3 mt-3 mb-0" role="status">
+                    <div class="spinner-border text-primary flex-shrink-0" role="status" aria-hidden="true"></div>
+                    <div>
+                        <div class="fw-semibold">正在上傳並使用 Docling 解析文件與建立 Qdrant 向量索引...</div>
+                        <div class="small">PDF 與 DOCX 版面及表格解析需要數秒至數十秒（首次執行需下載版面分析模型），請勿關閉頁面。</div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Document List Card -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white border-bottom py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <h2 class="h6 fw-semibold mb-0">已匯入文件清單</h2>
+                <span class="badge bg-light text-dark border">@_documents.Count 筆</span>
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+                <select class="form-select form-select-sm"
+                        style="width: auto;"
+                        value="@_filterDeptId"
+                        @onchange="HandleFilterChangedAsync"
+                        disabled="@_isLoadingList">
+                    <option value="">全部部門</option>
+                    @foreach (var dept in DepartmentCatalog.All)
+                    {
+                        <option value="@dept.Id">@dept.DisplayName</option>
+                    }
+                </select>
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary text-nowrap"
+                        disabled="@_isLoadingList"
+                        @onclick="LoadDocumentsAsync">
+                    重新整理
+                </button>
+            </div>
+        </div>
+
+        <div class="card-body p-0">
+            @if (!string.IsNullOrWhiteSpace(_listError))
+            {
+                <div class="alert alert-danger m-3" role="alert">@_listError</div>
+            }
+
+            @if (_isLoadingList)
+            {
+                <div class="text-center text-secondary py-5">
+                    <div class="spinner-border spinner-border-sm text-primary me-2" role="status" aria-hidden="true"></div>
+                    <span>正在載入文件清單...</span>
+                </div>
+            }
+            else if (_documents.Count == 0)
+            {
+                <div class="text-center text-secondary py-5">
+                    <div class="fw-medium mb-1">目前尚無符合條件的文件</div>
+                    <div class="small">請從上方上傳區匯入 PDF、DOCX、TXT 或 MD 文件。</div>
+                </div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th class="ps-3">檔名</th>
+                                <th>部門標籤</th>
+                                <th>上傳時間</th>
+                                <th class="text-end pe-3" style="width: 190px;">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var doc in _documents)
+                            {
+                                var dept = DepartmentCatalog.Resolve(doc.DeptId);
+                                var isDeleting = _deletingDocId == doc.DocId;
+                                var isConfirming = _confirmDeleteDocId == doc.DocId;
+                                <tr>
+                                    <td class="ps-3">
+                                        <div class="fw-medium text-dark">@doc.Filename</div>
+                                        <div class="small text-secondary font-monospace text-truncate" style="max-width: 280px;" title="@doc.DocId">
+                                            @doc.DocId
+                                        </div>
+                                    </td>
+                                    <td>
+                                        <span class="badge @dept.BadgeCssClass">@dept.ShortLabel (@dept.Id)</span>
+                                    </td>
+                                    <td class="small text-secondary">
+                                        @FormatTimestamp(doc.UploadedAt)
+                                    </td>
+                                    <td class="text-end pe-3">
+                                        @if (isDeleting)
+                                        {
+                                            <span class="small text-secondary">
+                                                <span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>
+                                                刪除中...
+                                            </span>
+                                        }
+                                        else if (isConfirming)
+                                        {
+                                            <div class="d-inline-flex gap-1">
+                                                <button type="button"
+                                                        class="btn btn-sm btn-danger"
+                                                        @onclick="() => DeleteDocumentAsync(doc)">
+                                                    確認刪除
+                                                </button>
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-secondary"
+                                                        @onclick="() => _confirmDeleteDocId = null">
+                                                    取消
+                                                </button>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-danger"
+                                                    @onclick="() => _confirmDeleteDocId = doc.DocId">
+                                                刪除
+                                            </button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private const long MaxUploadBytes = 50L * 1024 * 1024;
+
+    private IBrowserFile? _selectedFile;
+    private string _uploadDeptId = "general";
+    private string _filterDeptId = string.Empty;
+    private bool _isUploading;
+    private bool _isLoadingList;
+    private string? _deletingDocId;
+    private string? _confirmDeleteDocId;
+    private string? _uploadSuccess;
+    private string? _uploadError;
+    private string? _listError;
+
+    private List<DocumentItem> _documents = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDocumentsAsync();
+    }
+
+    private void HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        _selectedFile = e.File;
+        _uploadError = null;
+        _uploadSuccess = null;
+    }
+
+    private async Task HandleFilterChangedAsync(ChangeEventArgs e)
+    {
+        _filterDeptId = e.Value?.ToString() ?? string.Empty;
+        await LoadDocumentsAsync();
+    }
+
+    private async Task UploadAsync()
+    {
+        if (_selectedFile is null || _isUploading)
+        {
+            return;
+        }
+
+        _isUploading = true;
+        _uploadError = null;
+        _uploadSuccess = null;
+
+        try
+        {
+            await using var stream = _selectedFile.OpenReadStream(MaxUploadBytes);
+            var result = await ApiClient.IngestDocumentAsync(stream, _selectedFile.Name, _uploadDeptId);
+            var dept = DepartmentCatalog.Resolve(result.DeptId);
+            _uploadSuccess = $"已成功匯入「{result.Filename}」至 {dept.ShortLabel} ({result.DeptId})，共建立 {result.ChunksCount} 個向量切片。";
+            _selectedFile = null;
+            await LoadDocumentsAsync();
+        }
+        catch (IOException ex)
+        {
+            _uploadError = $"讀取檔案失敗（請確認檔案小於 50 MB）：{ex.Message}";
+        }
+        catch (RagApiException ex)
+        {
+            _uploadError = $"匯入失敗：{ex.Message}";
+        }
+        catch (HttpRequestException ex)
+        {
+            _uploadError = $"無法連線至後端 rag-service：{ex.Message}";
+        }
+        finally
+        {
+            _isUploading = false;
+        }
+    }
+
+    private async Task LoadDocumentsAsync()
+    {
+        _isLoadingList = true;
+        _listError = null;
+        _confirmDeleteDocId = null;
+
+        try
+        {
+            var deptParam = string.IsNullOrWhiteSpace(_filterDeptId) ? null : _filterDeptId;
+            var items = await ApiClient.GetDocumentsAsync(deptParam);
+            _documents = [.. items];
+        }
+        catch (RagApiException ex)
+        {
+            _listError = $"無法取得文件清單：{ex.Message}";
+        }
+        catch (HttpRequestException ex)
+        {
+            _listError = $"無法連線至後端 rag-service：{ex.Message}";
+        }
+        finally
+        {
+            _isLoadingList = false;
+        }
+    }
+
+    private async Task DeleteDocumentAsync(DocumentItem doc)
+    {
+        _deletingDocId = doc.DocId;
+        _confirmDeleteDocId = null;
+        _listError = null;
+
+        try
+        {
+            await ApiClient.DeleteDocumentAsync(doc.DocId);
+            _documents.RemoveAll(d => d.DocId == doc.DocId);
+            _uploadSuccess = $"已刪除文件「{doc.Filename}」及其 Qdrant 向量索引。";
+        }
+        catch (RagApiException ex)
+        {
+            _listError = $"刪除「{doc.Filename}」失敗：{ex.Message}";
+        }
+        catch (HttpRequestException ex)
+        {
+            _listError = $"無法連線至後端 rag-service：{ex.Message}";
+        }
+        finally
+        {
+            _deletingDocId = null;
+        }
+    }
+
+    private static string FormatFileSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F2} MB";
+    }
+
+    private static string FormatTimestamp(string raw)
+    {
+        return DateTimeOffset.TryParse(raw, out var dto)
+            ? dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+            : raw;
+    }
+}
