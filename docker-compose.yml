@@ -22,6 +22,7 @@ services:
       - "8000:8000"
     volumes:
       - ./data/uploads:/app/uploads
+      - ./data/insurance_clauses:/app/insurance_clauses
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -34,6 +35,7 @@ services:
       EMBED_API_KEY: ${EMBED_API_KEY:-ollama}
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       UPLOAD_DIR: /app/uploads
+      INSURANCE_DATA_DIR: /app/insurance_clauses
       DOCLING_DO_OCR: ${DOCLING_DO_OCR:-false}
     networks:
       - rag-net

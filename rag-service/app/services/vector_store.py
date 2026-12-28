@@ -11,6 +11,24 @@ from app.models.schemas import DocumentItem, normalize_dept_id
 
 logger = logging.getLogger(__name__)
 
+_LIST_PAYLOAD_FIELDS = [
+    "doc_id",
+    "filename",
+    "dept_id",
+    "uploaded_at",
+    "company_uid",
+    "company_name",
+    "product_code",
+    "product_name",
+]
+
+
+def _opt_str(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
 
 class VectorStoreService:
     """Manages Qdrant connectivity, collection indexes, listing, and deletion."""
@@ -35,11 +53,11 @@ class VectorStoreService:
         return self.client.collection_exists(self.collection_name)
 
     def ensure_payload_indexes(self) -> None:
-        """Create keyword payload indexes on doc_id and dept_id for fast filtering."""
+        """Create keyword payload indexes for fast metadata filtering."""
         if self._indexes_ensured or not self.collection_exists():
             return
 
-        for field_name in ("doc_id", "dept_id"):
+        for field_name in ("doc_id", "dept_id", "company_uid", "product_code"):
             try:
                 self.client.create_payload_index(
                     collection_name=self.collection_name,
@@ -59,22 +77,53 @@ class VectorStoreService:
             enable_hybrid=False,
         )
 
-    def list_documents(self, dept_id: str | None = None) -> list[DocumentItem]:
-        """Return deduplicated documents stored in Qdrant, optionally filtered by dept_id."""
+    def doc_exists(self, doc_id: str) -> bool:
+        """Return True if at least one Qdrant point exists for doc_id."""
+        if not self.collection_exists():
+            return False
+
+        doc_filter = rest.Filter(
+            must=[
+                rest.FieldCondition(
+                    key="doc_id",
+                    match=rest.MatchValue(value=doc_id),
+                )
+            ]
+        )
+        matched = self.client.count(
+            collection_name=self.collection_name,
+            count_filter=doc_filter,
+            exact=True,
+        ).count
+        return int(matched) > 0
+
+    def list_documents(
+        self,
+        dept_id: str | None = None,
+        company_uid: str | None = None,
+    ) -> list[DocumentItem]:
+        """Return deduplicated documents stored in Qdrant, optionally filtered by dept_id and/or company_uid."""
         if not self.collection_exists():
             return []
 
-        scroll_filter: rest.Filter | None = None
+        conditions: list[rest.Condition] = []
         if dept_id is not None and dept_id.strip():
             normalized_dept = normalize_dept_id(dept_id)
-            scroll_filter = rest.Filter(
-                must=[
-                    rest.FieldCondition(
-                        key="dept_id",
-                        match=rest.MatchValue(value=normalized_dept),
-                    )
-                ]
+            conditions.append(
+                rest.FieldCondition(
+                    key="dept_id",
+                    match=rest.MatchValue(value=normalized_dept),
+                )
             )
+        if company_uid is not None and company_uid.strip():
+            conditions.append(
+                rest.FieldCondition(
+                    key="company_uid",
+                    match=rest.MatchValue(value=company_uid.strip()),
+                )
+            )
+
+        scroll_filter: rest.Filter | None = rest.Filter(must=conditions) if conditions else None
 
         docs_by_id: dict[str, DocumentItem] = {}
         offset: rest.PointId | None = None
@@ -83,9 +132,9 @@ class VectorStoreService:
             points, next_offset = self.client.scroll(
                 collection_name=self.collection_name,
                 scroll_filter=scroll_filter,
-                limit=200,
+                limit=1000,
                 offset=offset,
-                with_payload=True,
+                with_payload=_LIST_PAYLOAD_FIELDS,
                 with_vectors=False,
             )
 
@@ -99,6 +148,10 @@ class VectorStoreService:
                     filename=str(payload.get("filename") or ""),
                     dept_id=str(payload.get("dept_id") or "general"),
                     uploaded_at=str(payload.get("uploaded_at") or ""),
+                    company_uid=_opt_str(payload.get("company_uid")),
+                    company_name=_opt_str(payload.get("company_name")),
+                    product_code=_opt_str(payload.get("product_code")),
+                    product_name=_opt_str(payload.get("product_name")),
                 )
 
             if next_offset is None:

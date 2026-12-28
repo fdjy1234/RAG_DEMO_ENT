@@ -65,12 +65,17 @@ public sealed record DocumentItem(
     [property: JsonPropertyName("doc_id")] string DocId,
     [property: JsonPropertyName("filename")] string Filename,
     [property: JsonPropertyName("dept_id")] string DeptId,
-    [property: JsonPropertyName("uploaded_at")] string UploadedAt);
+    [property: JsonPropertyName("uploaded_at")] string UploadedAt,
+    [property: JsonPropertyName("company_uid")] string? CompanyUid = null,
+    [property: JsonPropertyName("company_name")] string? CompanyName = null,
+    [property: JsonPropertyName("product_code")] string? ProductCode = null,
+    [property: JsonPropertyName("product_name")] string? ProductName = null);
 
 public sealed record ChatRequest(
     [property: JsonPropertyName("question")] string Question,
     [property: JsonPropertyName("dept_id")] string DeptId = "general",
-    [property: JsonPropertyName("top_k")] int TopK = 5);
+    [property: JsonPropertyName("top_k")] int TopK = 5,
+    [property: JsonPropertyName("company_uid"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CompanyUid = null);
 
 public sealed record CitationItem(
     [property: JsonPropertyName("doc_id")] string DocId,
@@ -78,11 +83,73 @@ public sealed record CitationItem(
     [property: JsonPropertyName("dept_id")] string DeptId,
     [property: JsonPropertyName("page_number")] int? PageNumber,
     [property: JsonPropertyName("score")] double Score,
-    [property: JsonPropertyName("snippet")] string Snippet);
+    [property: JsonPropertyName("snippet")] string Snippet,
+    [property: JsonPropertyName("company_uid")] string? CompanyUid = null,
+    [property: JsonPropertyName("company_name")] string? CompanyName = null,
+    [property: JsonPropertyName("product_code")] string? ProductCode = null,
+    [property: JsonPropertyName("product_name")] string? ProductName = null);
 
 public sealed record ChatResponse(
     [property: JsonPropertyName("answer")] string Answer,
     [property: JsonPropertyName("citations")] IReadOnlyList<CitationItem> Citations);
+
+public sealed record InsuranceCompanyItem(
+    [property: JsonPropertyName("uid")] string Uid,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("company_type")] string CompanyType);
+
+public sealed record InsuranceSyncRequest(
+    [property: JsonPropertyName("uid")] string Uid,
+    [property: JsonPropertyName("company_type")] string CompanyType = "auto",
+    [property: JsonPropertyName("dept_id")] string DeptId = "general",
+    [property: JsonPropertyName("mode")] string Mode = "download_and_ingest",
+    [property: JsonPropertyName("concurrency")] int Concurrency = 6,
+    [property: JsonPropertyName("force_redownload")] bool ForceRedownload = false,
+    [property: JsonPropertyName("force_reingest")] bool ForceReingest = false,
+    [property: JsonPropertyName("max_pages")] int? MaxPages = null,
+    [property: JsonPropertyName("max_products")] int? MaxProducts = null,
+    [property: JsonPropertyName("parser_mode")] string ParserMode = "auto");
+
+public sealed record InsuranceSyncJobStatus(
+    [property: JsonPropertyName("job_id")] string JobId,
+    [property: JsonPropertyName("uid")] string Uid,
+    [property: JsonPropertyName("company_name")] string CompanyName,
+    [property: JsonPropertyName("company_type")] string CompanyType,
+    [property: JsonPropertyName("dept_id")] string DeptId,
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("phase")] string Phase,
+    [property: JsonPropertyName("total_pages")] int TotalPages,
+    [property: JsonPropertyName("scanned_pages")] int ScannedPages,
+    [property: JsonPropertyName("total_products")] int TotalProducts,
+    [property: JsonPropertyName("downloaded_count")] int DownloadedCount,
+    [property: JsonPropertyName("already_downloaded_count")] int AlreadyDownloadedCount,
+    [property: JsonPropertyName("no_clause_count")] int NoClauseCount,
+    [property: JsonPropertyName("download_failed_count")] int DownloadFailedCount,
+    [property: JsonPropertyName("ingested_count")] int IngestedCount,
+    [property: JsonPropertyName("skipped_ingest_count")] int SkippedIngestCount,
+    [property: JsonPropertyName("ingest_failed_count")] int IngestFailedCount,
+    [property: JsonPropertyName("total_chunks")] int TotalChunks,
+    [property: JsonPropertyName("current_item")] string CurrentItem,
+    [property: JsonPropertyName("started_at")] string StartedAt,
+    [property: JsonPropertyName("updated_at")] string UpdatedAt,
+    [property: JsonPropertyName("finished_at")] string? FinishedAt,
+    [property: JsonPropertyName("error_message")] string? ErrorMessage,
+    [property: JsonPropertyName("recent_errors")] IReadOnlyList<string> RecentErrors);
+
+public sealed record InsuranceCompanyManifestSummary(
+    [property: JsonPropertyName("uid")] string Uid,
+    [property: JsonPropertyName("company_name")] string CompanyName,
+    [property: JsonPropertyName("company_type")] string CompanyType,
+    [property: JsonPropertyName("total_pages")] int TotalPages,
+    [property: JsonPropertyName("total_products")] int TotalProducts,
+    [property: JsonPropertyName("downloaded_count")] int DownloadedCount,
+    [property: JsonPropertyName("no_clause_count")] int NoClauseCount,
+    [property: JsonPropertyName("download_failed_count")] int DownloadFailedCount,
+    [property: JsonPropertyName("ingested_count")] int IngestedCount,
+    [property: JsonPropertyName("ingest_failed_count")] int IngestFailedCount,
+    [property: JsonPropertyName("total_chunks")] int TotalChunks,
+    [property: JsonPropertyName("updated_at")] string UpdatedAt);
 
 public sealed class RagApiException(HttpStatusCode statusCode, string message, Exception? innerException = null)
     : Exception(message, innerException)
@@ -115,11 +182,21 @@ public sealed class RagApiClient(HttpClient httpClient)
 
     public async Task<IReadOnlyList<DocumentItem>> GetDocumentsAsync(
         string? deptId = null,
+        string? companyUid = null,
         CancellationToken cancellationToken = default)
     {
-        var path = string.IsNullOrWhiteSpace(deptId)
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(deptId))
+        {
+            query.Add($"dept_id={Uri.EscapeDataString(deptId.Trim())}");
+        }
+        if (!string.IsNullOrWhiteSpace(companyUid))
+        {
+            query.Add($"company_uid={Uri.EscapeDataString(companyUid.Trim())}");
+        }
+        var path = query.Count == 0
             ? "api/v1/documents"
-            : $"api/v1/documents?dept_id={Uri.EscapeDataString(deptId.Trim())}";
+            : $"api/v1/documents?{string.Join("&", query)}";
 
         using var response = await httpClient.GetAsync(path, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
@@ -161,6 +238,71 @@ public sealed class RagApiClient(HttpClient httpClient)
 
         return await response.Content.ReadFromJsonAsync<ChatResponse>(JsonOptions, cancellationToken)
             ?? throw new RagApiException(response.StatusCode, "後端回傳空白的問答結果。");
+    }
+
+    public async Task<IReadOnlyList<InsuranceCompanyItem>> GetInsuranceCompaniesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await httpClient.GetAsync("api/v1/insurance/companies", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<List<InsuranceCompanyItem>>(JsonOptions, cancellationToken) ?? [];
+    }
+
+    public async Task<InsuranceSyncJobStatus> StartInsuranceSyncAsync(
+        InsuranceSyncRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/v1/insurance/sync", request, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<InsuranceSyncJobStatus>(JsonOptions, cancellationToken)
+            ?? throw new RagApiException(response.StatusCode, "後端回傳空白的同步任務狀態。");
+    }
+
+    public async Task<IReadOnlyList<InsuranceSyncJobStatus>> GetInsuranceJobsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await httpClient.GetAsync("api/v1/insurance/jobs", cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<List<InsuranceSyncJobStatus>>(JsonOptions, cancellationToken) ?? [];
+    }
+
+    public async Task<InsuranceSyncJobStatus> GetInsuranceJobAsync(
+        string jobId,
+        CancellationToken cancellationToken = default)
+    {
+        var path = $"api/v1/insurance/jobs/{Uri.EscapeDataString(jobId)}";
+        using var response = await httpClient.GetAsync(path, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<InsuranceSyncJobStatus>(JsonOptions, cancellationToken)
+            ?? throw new RagApiException(response.StatusCode, "後端回傳空白的任務狀態。");
+    }
+
+    public async Task<InsuranceSyncJobStatus> CancelInsuranceJobAsync(
+        string jobId,
+        CancellationToken cancellationToken = default)
+    {
+        var path = $"api/v1/insurance/jobs/{Uri.EscapeDataString(jobId)}/cancel";
+        using var response = await httpClient.PostAsync(path, null, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<InsuranceSyncJobStatus>(JsonOptions, cancellationToken)
+            ?? throw new RagApiException(response.StatusCode, "後端回傳空白的取消結果。");
+    }
+
+    public async Task<InsuranceCompanyManifestSummary> GetInsuranceCompanyStatusAsync(
+        string uid,
+        CancellationToken cancellationToken = default)
+    {
+        var path = $"api/v1/insurance/companies/{Uri.EscapeDataString(uid.Trim())}/status";
+        using var response = await httpClient.GetAsync(path, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await response.Content.ReadFromJsonAsync<InsuranceCompanyManifestSummary>(JsonOptions, cancellationToken)
+            ?? throw new RagApiException(response.StatusCode, "後端回傳空白的統編狀態。");
     }
 
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken cancellationToken)

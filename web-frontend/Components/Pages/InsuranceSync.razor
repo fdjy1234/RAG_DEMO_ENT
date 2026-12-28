@@ -1,0 +1,535 @@
+@page "/insurance"
+@implements IDisposable
+@inject RagApiClient ApiClient
+
+<PageTitle>保險條款匯入 - Enterprise RAG</PageTitle>
+
+<div class="d-flex flex-column gap-3">
+    <div>
+        <h1 class="h4 fw-bold text-dark mb-1">保險條款批次下載與匯入</h1>
+        <p class="text-secondary small mb-0">
+            依據保險公司 8 碼統一編號（統編），自動從保險業公開資訊觀測站（<code>ins-info.ib.gov.tw</code>）下載全部商品條款並寫入 Qdrant RAG 向量庫（支援斷點續傳與產/壽險自動辨識）。
+        </p>
+    </div>
+
+    <!-- Sync Form Card -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
+            <h2 class="h6 fw-semibold mb-0">啟動條款同步任務</h2>
+            <button type="button"
+                    class="btn btn-sm btn-outline-secondary"
+                    disabled="@_isLoadingCompanies"
+                    @onclick="LoadCompaniesAsync">
+                @(_isLoadingCompanies ? "載入公司清單中..." : "重新載入官方公司清單")
+            </button>
+        </div>
+        <div class="card-body">
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <div class="alert alert-danger alert-dismissible" role="alert">
+                    @_errorMessage
+                    <button type="button" class="btn-close" aria-label="關閉" @onclick="() => _errorMessage = null"></button>
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(_infoMessage))
+            {
+                <div class="alert alert-success alert-dismissible" role="alert">
+                    @_infoMessage
+                    <button type="button" class="btn-close" aria-label="關閉" @onclick="() => _infoMessage = null"></button>
+                </div>
+            }
+
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label for="uidInput" class="form-label small fw-semibold text-secondary">公司統編 (8 碼)</label>
+                    <input id="uidInput"
+                           class="form-control font-monospace"
+                           maxlength="8"
+                           placeholder="例如 03458403"
+                           @bind="_uid" />
+                </div>
+
+                <div class="col-md-5">
+                    <label for="companySelect" class="form-label small fw-semibold text-secondary">或從官方清單快速選擇（@_companies.Count 家）</label>
+                    <select id="companySelect"
+                            class="form-select"
+                            value="@_uid"
+                            @onchange="HandleCompanySelected">
+                        <option value="">-- 請選擇保險公司 --</option>
+                        @foreach (var c in _companies)
+                        {
+                            var typeLabel = c.CompanyType == "property" ? "產險" : "壽險";
+                            <option value="@c.Uid">[@typeLabel] @c.Name (@c.Uid)</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-md-4">
+                    <label for="syncMode" class="form-label small fw-semibold text-secondary">執行模式</label>
+                    <select id="syncMode" class="form-select" @bind="_mode">
+                        <option value="download_and_ingest">下載條款並匯入 RAG</option>
+                        <option value="download_only">僅下載條款檔案</option>
+                        <option value="ingest_only">僅匯入已下載條款至 RAG</option>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="syncCompanyType" class="form-label small fw-semibold text-secondary">公司類別</label>
+                    <select id="syncCompanyType" class="form-select" @bind="_companyType">
+                        <option value="auto">自動辨識</option>
+                        <option value="property">產險</option>
+                        <option value="life">壽險</option>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="syncDept" class="form-label small fw-semibold text-secondary">部門標籤</label>
+                    <select id="syncDept" class="form-select" @bind="_deptId">
+                        @foreach (var dept in DepartmentCatalog.All)
+                        {
+                            <option value="@dept.Id">@dept.ShortLabel (@dept.Id)</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="syncParser" class="form-label small fw-semibold text-secondary">解析模式</label>
+                    <select id="syncParser" class="form-select" @bind="_parserMode">
+                        <option value="auto">Auto (快解+Docling備援)</option>
+                        <option value="fast">Fast (pypdfium2)</option>
+                        <option value="docling">Docling 完整版面</option>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label for="syncConcurrency" class="form-label small fw-semibold text-secondary">下載並發數</label>
+                    <input id="syncConcurrency" type="number" min="1" max="16" class="form-control" @bind="_concurrency" />
+                </div>
+
+                <div class="col-md-2">
+                    <label for="syncMaxPages" class="form-label small fw-semibold text-secondary">最多頁數 (選填)</label>
+                    <input id="syncMaxPages" type="number" min="1" class="form-control" placeholder="全部" @bind="_maxPages" />
+                </div>
+
+                <div class="col-md-2">
+                    <label for="syncMaxProducts" class="form-label small fw-semibold text-secondary">最多商品數 (選填)</label>
+                    <input id="syncMaxProducts" type="number" min="1" class="form-control" placeholder="全部" @bind="_maxProducts" />
+                </div>
+
+                <div class="col-12 d-flex flex-wrap align-items-center justify-content-between gap-2 pt-1">
+                    <div class="d-flex flex-wrap gap-3">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="chkRedownload" @bind="_forceRedownload" />
+                            <label class="form-check-label small" for="chkRedownload">強制重新下載</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="chkReingest" @bind="_forceReingest" />
+                            <label class="form-check-label small" for="chkReingest">強制重新向量化</label>
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-secondary" @onclick="CheckCompanyStatusAsync">
+                            查詢此統編狀態
+                        </button>
+                        <button type="button"
+                                class="btn btn-primary px-4"
+                                disabled="@_isStarting"
+                                @onclick="StartSyncAsync">
+                            @if (_isStarting)
+                            {
+                                <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                                <span>啟動中...</span>
+                            }
+                            else
+                            {
+                                <span>開始同步</span>
+                            }
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Current Company Manifest Summary -->
+    @if (_companySummary is not null)
+    {
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-bottom py-2 d-flex justify-content-between align-items-center">
+                <h2 class="h6 fw-semibold mb-0">
+                    本機索引統計：@(string.IsNullOrWhiteSpace(_companySummary.CompanyName) ? _companySummary.Uid : $"{_companySummary.CompanyName} ({_companySummary.Uid})")
+                </h2>
+                <span class="small text-secondary">@FormatTimestamp(_companySummary.UpdatedAt)</span>
+            </div>
+            <div class="card-body">
+                <div class="row g-2 text-center">
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="small text-secondary">商品總頁數</div>
+                            <div class="fs-5 fw-bold">@_companySummary.TotalPages</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="small text-secondary">已掃描商品</div>
+                            <div class="fs-5 fw-bold">@_companySummary.TotalProducts</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-primary-subtle border border-primary-subtle">
+                            <div class="small text-primary-emphasis">已下載條款</div>
+                            <div class="fs-5 fw-bold text-primary-emphasis">@_companySummary.DownloadedCount</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-success-subtle border border-success-subtle">
+                            <div class="small text-success-emphasis">已寫入 RAG</div>
+                            <div class="fs-5 fw-bold text-success-emphasis">@_companySummary.IngestedCount</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-light border">
+                            <div class="small text-secondary">向量切片總數</div>
+                            <div class="fs-5 fw-bold">@_companySummary.TotalChunks</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-md-2">
+                        <div class="p-2 rounded bg-warning-subtle border border-warning-subtle">
+                            <div class="small text-warning-emphasis">失敗 / 無附件</div>
+                            <div class="fs-5 fw-bold text-warning-emphasis">
+                                @(_companySummary.DownloadFailedCount + _companySummary.IngestFailedCount) / @_companySummary.NoClauseCount
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Jobs Dashboard -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
+            <div class="d-flex align-items-center gap-2">
+                <h2 class="h6 fw-semibold mb-0">同步任務進度</h2>
+                <span class="badge bg-light text-dark border">@_jobs.Count 筆</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="RefreshJobsAsync">
+                立即重新整理
+            </button>
+        </div>
+        <div class="card-body d-flex flex-column gap-3">
+            @if (_jobs.Count == 0)
+            {
+                <div class="text-center text-secondary py-4 small">
+                    尚無同步任務紀錄。請於上方輸入公司統編並點擊「開始同步」。
+                </div>
+            }
+            else
+            {
+                @foreach (var job in _jobs)
+                {
+                    var isActive = job.Status is "queued" or "running";
+                    var dlTotal = Math.Max(job.TotalProducts, 1);
+                    var dlDone = job.DownloadedCount + job.AlreadyDownloadedCount + job.NoClauseCount + job.DownloadFailedCount;
+                    var ingDone = job.IngestedCount + job.SkippedIngestCount + job.IngestFailedCount;
+                    var listPct = job.TotalPages > 0 ? Math.Min(100, (int)Math.Round(job.ScannedPages * 100.0 / job.TotalPages)) : 0;
+                    var dlPct = Math.Min(100, (int)Math.Round(dlDone * 100.0 / dlTotal));
+                    var ingPct = Math.Min(100, (int)Math.Round(ingDone * 100.0 / dlTotal));
+
+                    <div class="border rounded p-3">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <span class="badge @GetStatusBadge(job.Status)">@job.Status</span>
+                                <span class="badge bg-light text-dark border">@job.Phase</span>
+                                <span class="fw-semibold">
+                                    @(string.IsNullOrWhiteSpace(job.CompanyName) ? job.Uid : $"{job.CompanyName} ({job.Uid})")
+                                </span>
+                                <span class="small text-secondary font-monospace">@job.JobId[..Math.Min(8, job.JobId.Length)]</span>
+                            </div>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="small text-secondary">@FormatTimestamp(job.StartedAt)</span>
+                                @if (isActive)
+                                {
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-danger"
+                                            @onclick="() => CancelJobAsync(job.JobId)">
+                                        取消任務
+                                    </button>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="small text-secondary mb-2">@job.CurrentItem</div>
+
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-4">
+                                <div class="d-flex justify-content-between small">
+                                    <span>1. 掃描商品</span>
+                                    <span>@job.ScannedPages / @job.TotalPages 頁（@job.TotalProducts 筆）</span>
+                                </div>
+                                <div class="progress" style="height: 8px;">
+                                    <div class="progress-bar bg-secondary" style="width: @(listPct)%"></div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="d-flex justify-content-between small">
+                                    <span>2. 下載條款</span>
+                                    <span>新 @job.DownloadedCount / 跳過 @job.AlreadyDownloadedCount / 失 @job.DownloadFailedCount</span>
+                                </div>
+                                <div class="progress" style="height: 8px;">
+                                    <div class="progress-bar bg-primary" style="width: @(dlPct)%"></div>
+                                </div>
+                            </div>
+                            <div class="col-md-4">
+                                <div class="d-flex justify-content-between small">
+                                    <span>3. 匯入 RAG</span>
+                                    <span>新 @job.IngestedCount / 跳過 @job.SkippedIngestCount / 切片 @job.TotalChunks</span>
+                                </div>
+                                <div class="progress" style="height: 8px;">
+                                    <div class="progress-bar bg-success" style="width: @(ingPct)%"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(job.ErrorMessage))
+                        {
+                            <div class="alert alert-danger py-2 px-3 small mb-2">@job.ErrorMessage</div>
+                        }
+
+                        @if (job.RecentErrors.Count > 0)
+                        {
+                            <details class="small">
+                                <summary class="text-danger cursor-pointer">檢視最近錯誤（@job.RecentErrors.Count）</summary>
+                                <ul class="mb-0 mt-1 text-danger">
+                                    @foreach (var err in job.RecentErrors.TakeLast(10))
+                                    {
+                                        <li>@err</li>
+                                    }
+                                </ul>
+                            </details>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private string _uid = "03458403";
+    private string _companyType = "auto";
+    private string _deptId = "general";
+    private string _mode = "download_and_ingest";
+    private string _parserMode = "auto";
+    private int _concurrency = 6;
+    private int? _maxPages;
+    private int? _maxProducts;
+    private bool _forceRedownload;
+    private bool _forceReingest;
+
+    private bool _isLoadingCompanies;
+    private bool _isStarting;
+    private string? _errorMessage;
+    private string? _infoMessage;
+
+    private List<InsuranceCompanyItem> _companies = [];
+    private List<InsuranceSyncJobStatus> _jobs = [];
+    private InsuranceCompanyManifestSummary? _companySummary;
+
+    private CancellationTokenSource? _pollCts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.WhenAll(LoadCompaniesAsync(), RefreshJobsAsync(), CheckCompanyStatusAsync());
+        StartPollingLoop();
+    }
+
+    private void StartPollingLoop()
+    {
+        _pollCts?.Cancel();
+        _pollCts?.Dispose();
+        _pollCts = new CancellationTokenSource();
+        var token = _pollCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    if (_jobs.Any(j => j.Status is "queued" or "running"))
+                    {
+                        await InvokeAsync(async () =>
+                        {
+                            await RefreshJobsAsync();
+                            await CheckCompanyStatusSilentAsync();
+                            StateHasChanged();
+                        });
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Component disposed
+            }
+        }, token);
+    }
+
+    private async Task LoadCompaniesAsync()
+    {
+        _isLoadingCompanies = true;
+        try
+        {
+            var items = await ApiClient.GetInsuranceCompaniesAsync();
+            _companies = [.. items];
+        }
+        catch (Exception ex) when (ex is RagApiException or HttpRequestException)
+        {
+            _errorMessage = $"載入官方保險公司清單失敗：{ex.Message}";
+        }
+        finally
+        {
+            _isLoadingCompanies = false;
+        }
+    }
+
+    private void HandleCompanySelected(ChangeEventArgs e)
+    {
+        var selectedUid = e.Value?.ToString() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(selectedUid))
+        {
+            _uid = selectedUid;
+            var match = _companies.FirstOrDefault(c => c.Uid == selectedUid);
+            if (match is not null)
+            {
+                _companyType = match.CompanyType;
+            }
+        }
+    }
+
+    private async Task StartSyncAsync()
+    {
+        _errorMessage = null;
+        _infoMessage = null;
+
+        var cleanedUid = (_uid ?? string.Empty).Trim();
+        if (cleanedUid.Length != 8 || !cleanedUid.All(char.IsDigit))
+        {
+            _errorMessage = "公司統編必須為 8 碼數字（例如 03458403）。";
+            return;
+        }
+
+        _isStarting = true;
+        try
+        {
+            var req = new InsuranceSyncRequest(
+                Uid: cleanedUid,
+                CompanyType: _companyType,
+                DeptId: _deptId,
+                Mode: _mode,
+                Concurrency: Math.Clamp(_concurrency, 1, 16),
+                ForceRedownload: _forceRedownload,
+                ForceReingest: _forceReingest,
+                MaxPages: _maxPages is > 0 ? _maxPages : null,
+                MaxProducts: _maxProducts is > 0 ? _maxProducts : null,
+                ParserMode: _parserMode);
+
+            var job = await ApiClient.StartInsuranceSyncAsync(req);
+            _infoMessage = $"已啟動同步任務 {job.JobId}（統編 {cleanedUid}）。";
+            await RefreshJobsAsync();
+        }
+        catch (Exception ex) when (ex is RagApiException or HttpRequestException)
+        {
+            _errorMessage = $"啟動同步任務失敗：{ex.Message}";
+        }
+        finally
+        {
+            _isStarting = false;
+        }
+    }
+
+    private async Task CancelJobAsync(string jobId)
+    {
+        try
+        {
+            await ApiClient.CancelInsuranceJobAsync(jobId);
+            await RefreshJobsAsync();
+        }
+        catch (Exception ex) when (ex is RagApiException or HttpRequestException)
+        {
+            _errorMessage = $"取消任務失敗：{ex.Message}";
+        }
+    }
+
+    private async Task RefreshJobsAsync()
+    {
+        try
+        {
+            var jobs = await ApiClient.GetInsuranceJobsAsync();
+            _jobs = [.. jobs];
+        }
+        catch (Exception ex) when (ex is RagApiException or HttpRequestException)
+        {
+            _errorMessage = $"讀取任務清單失敗：{ex.Message}";
+        }
+    }
+
+    private async Task CheckCompanyStatusAsync()
+    {
+        var cleanedUid = (_uid ?? string.Empty).Trim();
+        if (cleanedUid.Length != 8 || !cleanedUid.All(char.IsDigit))
+        {
+            return;
+        }
+        try
+        {
+            _companySummary = await ApiClient.GetInsuranceCompanyStatusAsync(cleanedUid);
+        }
+        catch (Exception ex) when (ex is RagApiException or HttpRequestException)
+        {
+            _errorMessage = $"查詢統編狀態失敗：{ex.Message}";
+        }
+    }
+
+    private async Task CheckCompanyStatusSilentAsync()
+    {
+        var cleanedUid = (_uid ?? string.Empty).Trim();
+        if (cleanedUid.Length != 8 || !cleanedUid.All(char.IsDigit))
+        {
+            return;
+        }
+        try
+        {
+            _companySummary = await ApiClient.GetInsuranceCompanyStatusAsync(cleanedUid);
+        }
+        catch
+        {
+            // Ignore background poll error
+        }
+    }
+
+    private static string GetStatusBadge(string status) => status switch
+    {
+        "completed" => "bg-success",
+        "running" => "bg-primary",
+        "queued" => "bg-info text-dark",
+        "cancelled" => "bg-warning text-dark",
+        "failed" => "bg-danger",
+        _ => "bg-secondary"
+    };
+
+    private static string FormatTimestamp(string raw)
+    {
+        return DateTimeOffset.TryParse(raw, out var dto)
+            ? dto.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+            : raw;
+    }
+
+    public void Dispose()
+    {
+        _pollCts?.Cancel();
+        _pollCts?.Dispose();
+    }
+}

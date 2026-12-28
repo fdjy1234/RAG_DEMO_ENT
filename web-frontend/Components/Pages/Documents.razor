@@ -102,10 +102,16 @@
         <div class="card-header bg-white border-bottom py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
             <div class="d-flex align-items-center gap-2">
                 <h2 class="h6 fw-semibold mb-0">已匯入文件清單</h2>
-                <span class="badge bg-light text-dark border">@_documents.Count 筆</span>
+                <span class="badge bg-light text-dark border">@FilteredDocuments.Count / @_documents.Count 筆</span>
             </div>
 
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <input type="search"
+                       class="form-control form-control-sm"
+                       style="width: 220px;"
+                       placeholder="搜尋檔名 / 商品代碼 / 統編"
+                       value="@_searchQuery"
+                       @oninput="HandleSearchChanged" />
                 <select class="form-select form-select-sm"
                         style="width: auto;"
                         value="@_filterDeptId"
@@ -139,11 +145,11 @@
                     <span>正在載入文件清單...</span>
                 </div>
             }
-            else if (_documents.Count == 0)
+            else if (FilteredDocuments.Count == 0)
             {
                 <div class="text-center text-secondary py-5">
                     <div class="fw-medium mb-1">目前尚無符合條件的文件</div>
-                    <div class="small">請從上方上傳區匯入 PDF、DOCX、TXT 或 MD 文件。</div>
+                    <div class="small">請從上方上傳區匯入 PDF、DOCX、TXT 或 MD 文件，或前往「保險條款匯入」批次同步。</div>
                 </div>
             }
             else
@@ -159,7 +165,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var doc in _documents)
+                            @foreach (var doc in PagedDocuments)
                             {
                                 var dept = DepartmentCatalog.Resolve(doc.DeptId);
                                 var isDeleting = _deletingDocId == doc.DocId;
@@ -167,6 +173,19 @@
                                 <tr>
                                     <td class="ps-3">
                                         <div class="fw-medium text-dark">@doc.Filename</div>
+                                        @if (!string.IsNullOrWhiteSpace(doc.CompanyName) || !string.IsNullOrWhiteSpace(doc.ProductCode))
+                                        {
+                                            <div class="small text-secondary">
+                                                @if (!string.IsNullOrWhiteSpace(doc.CompanyName))
+                                                {
+                                                    <span class="me-2">@doc.CompanyName (@doc.CompanyUid)</span>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(doc.ProductCode))
+                                                {
+                                                    <span class="badge bg-light text-dark border font-monospace">@doc.ProductCode</span>
+                                                }
+                                            </div>
+                                        }
                                         <div class="small text-secondary font-monospace text-truncate" style="max-width: 280px;" title="@doc.DocId">
                                             @doc.DocId
                                         </div>
@@ -214,6 +233,41 @@
                         </tbody>
                     </table>
                 </div>
+
+                @if (TotalPages > 1)
+                {
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 border-top bg-light">
+                        <span class="small text-secondary">
+                            第 @_currentPage / @TotalPages 頁（共 @FilteredDocuments.Count 筆，每頁 @PageSize 筆）
+                        </span>
+                        <div class="btn-group btn-group-sm">
+                            <button type="button"
+                                    class="btn btn-outline-secondary"
+                                    disabled="@(_currentPage <= 1)"
+                                    @onclick="() => _currentPage = 1">
+                                第一頁
+                            </button>
+                            <button type="button"
+                                    class="btn btn-outline-secondary"
+                                    disabled="@(_currentPage <= 1)"
+                                    @onclick="() => _currentPage--">
+                                上一頁
+                            </button>
+                            <button type="button"
+                                    class="btn btn-outline-secondary"
+                                    disabled="@(_currentPage >= TotalPages)"
+                                    @onclick="() => _currentPage++">
+                                下一頁
+                            </button>
+                            <button type="button"
+                                    class="btn btn-outline-secondary"
+                                    disabled="@(_currentPage >= TotalPages)"
+                                    @onclick="() => _currentPage = TotalPages">
+                                最後頁
+                            </button>
+                        </div>
+                    </div>
+                }
             }
         </div>
     </div>
@@ -221,10 +275,13 @@
 
 @code {
     private const long MaxUploadBytes = 50L * 1024 * 1024;
+    private const int PageSize = 50;
 
     private IBrowserFile? _selectedFile;
     private string _uploadDeptId = "general";
     private string _filterDeptId = string.Empty;
+    private string _searchQuery = string.Empty;
+    private int _currentPage = 1;
     private bool _isUploading;
     private bool _isLoadingList;
     private string? _deletingDocId;
@@ -234,6 +291,37 @@
     private string? _listError;
 
     private List<DocumentItem> _documents = [];
+
+    private List<DocumentItem> FilteredDocuments
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_searchQuery))
+            {
+                return _documents;
+            }
+            var q = _searchQuery.Trim();
+            return _documents
+                .Where(d =>
+                    d.Filename.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || (d.ProductCode?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (d.ProductName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (d.CompanyUid?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (d.CompanyName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
+                .ToList();
+        }
+    }
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling(FilteredDocuments.Count / (double)PageSize));
+
+    private IEnumerable<DocumentItem> PagedDocuments =>
+        FilteredDocuments.Skip((_currentPage - 1) * PageSize).Take(PageSize);
+
+    private void HandleSearchChanged(ChangeEventArgs e)
+    {
+        _searchQuery = e.Value?.ToString() ?? string.Empty;
+        _currentPage = 1;
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -302,6 +390,7 @@
             var deptParam = string.IsNullOrWhiteSpace(_filterDeptId) ? null : _filterDeptId;
             var items = await ApiClient.GetDocumentsAsync(deptParam);
             _documents = [.. items];
+            _currentPage = 1;
         }
         catch (RagApiException ex)
         {

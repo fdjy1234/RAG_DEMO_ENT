@@ -1,9 +1,11 @@
 """LlamaIndex RAG ingestion, retrieval, permission filtering, and QA synthesis."""
 
 import logging
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from llama_index.core import (
     Document,
@@ -43,6 +45,8 @@ from app.services.vector_store import VectorStoreService
 logger = logging.getLogger(__name__)
 
 _MAX_SNIPPET_LENGTH = 400
+_EXCLUDED_EMBED_KEYS = ["doc_id", "dept_id", "uploaded_at", "source_url", "file_sha256", "company_type"]
+_EXCLUDED_LLM_KEYS = ["doc_id", "uploaded_at", "file_sha256", "company_type"]
 
 ENTERPRISE_QA_PROMPT = PromptTemplate(
     "你是一位嚴謹的企業知識庫助理。請**僅根據下方提供的參考文件內容**回答使用者的問題。\n"
@@ -55,6 +59,13 @@ ENTERPRISE_QA_PROMPT = PromptTemplate(
     "使用者問題：{query_str}\n\n"
     "回答："
 )
+
+
+def _opt_str(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
 
 
 class RagEngine:
@@ -94,6 +105,7 @@ class RagEngine:
                 api_base=settings.embed_base_url,
                 api_key=settings.embed_api_key,
                 timeout=settings.embed_timeout_seconds,
+                embed_batch_size=settings.embed_batch_size,
             )
         )
         self._markdown_parser = MarkdownNodeParser()
@@ -101,6 +113,7 @@ class RagEngine:
             chunk_size=settings.chunk_size,
             chunk_overlap=settings.chunk_overlap,
         )
+        self._collection_init_lock = threading.Lock()
 
     def _sanitize_filename(self, filename: str) -> str:
         safe_name = Path(filename or "").name.strip()
@@ -113,27 +126,58 @@ class RagEngine:
             )
         return safe_name
 
-    def ingest_file(self, filename: str, content: bytes, dept_id: str = "general") -> IngestResponse:
-        """Persist raw upload, parse via Docling/text, chunk, embed, and store in Qdrant."""
+    def ingest_file(
+        self,
+        filename: str,
+        content: bytes,
+        dept_id: str = "general",
+        *,
+        doc_id: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+        parser_mode: str = "docling",
+        replace_existing: bool = False,
+        save_upload_copy: bool = True,
+        source_file_path: Path | None = None,
+    ) -> IngestResponse:
+        """Persist raw upload (optional), parse via Docling/pypdfium2/text, chunk, embed, and store in Qdrant."""
         normalized_dept = normalize_dept_id(dept_id)
         safe_filename = self._sanitize_filename(filename)
 
-        if not content:
+        if source_file_path is None and not content:
             raise EmptyDocumentError("上傳的檔案為空檔案。")
 
-        doc_id = str(uuid.uuid4())
+        resolved_doc_id = (doc_id or "").strip() or str(uuid.uuid4())
         uploaded_at = datetime.now(timezone.utc).isoformat()
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
-        saved_path = self.upload_dir / f"{doc_id}_{safe_filename}"
-        saved_path.write_bytes(content)
+
+        saved_path: Path | None = None
+        if save_upload_copy:
+            self.upload_dir.mkdir(parents=True, exist_ok=True)
+            saved_path = self.upload_dir / f"{resolved_doc_id}_{safe_filename}"
+            saved_path.write_bytes(content)
+            parse_path = saved_path
+        else:
+            if source_file_path is None:
+                raise ValueError("當 save_upload_copy=False 時必須提供 source_file_path。")
+            parse_path = Path(source_file_path)
+            if not parse_path.is_file() or parse_path.stat().st_size == 0:
+                raise EmptyDocumentError("來源檔案不存在或為空檔案。")
+
+        extra_clean: dict[str, Any] = {}
+        if extra_metadata:
+            for key, value in extra_metadata.items():
+                if value is not None:
+                    extra_clean[key] = value
 
         vectors_written = False
         try:
-            parsed_pages = self.parser.parse_file(saved_path)
+            if replace_existing and self.vector_store_service.doc_exists(resolved_doc_id):
+                self.vector_store_service.delete_document_vectors(resolved_doc_id)
+
+            parsed_pages = self.parser.parse_file(parse_path, parser_mode=parser_mode)
             all_nodes: list[BaseNode] = []
 
             for page in parsed_pages:
-                doc = Document(text=page.text, id_=doc_id)
+                doc = Document(text=page.text, id_=resolved_doc_id)
                 md_nodes = self._markdown_parser.get_nodes_from_documents([doc])
                 chunk_nodes = (
                     self._sentence_splitter(md_nodes)
@@ -144,35 +188,49 @@ class RagEngine:
                 for node in chunk_nodes:
                     if not node.get_content().strip():
                         continue
-                    # Override SOURCE relationship so QdrantVectorStore writes the exact UUID
+                    # Override SOURCE relationship so QdrantVectorStore writes the exact doc_id
                     # into payload["doc_id"] instead of an auto-generated node ID.
-                    node.relationships[NodeRelationship.SOURCE] = RelatedNodeInfo(node_id=doc_id)
-                    node.metadata = {
-                        "doc_id": doc_id,
+                    node.relationships[NodeRelationship.SOURCE] = RelatedNodeInfo(
+                        node_id=resolved_doc_id
+                    )
+                    node_meta: dict[str, Any] = {
+                        "doc_id": resolved_doc_id,
                         "filename": safe_filename,
                         "dept_id": normalized_dept,
                         "page_number": page.page_number,
                         "uploaded_at": uploaded_at,
                     }
-                    node.excluded_embed_metadata_keys = ["doc_id", "dept_id", "uploaded_at"]
-                    node.excluded_llm_metadata_keys = ["doc_id", "uploaded_at"]
+                    node_meta.update(extra_clean)
+                    node.metadata = node_meta
+                    node.excluded_embed_metadata_keys = list(_EXCLUDED_EMBED_KEYS)
+                    node.excluded_llm_metadata_keys = list(_EXCLUDED_LLM_KEYS)
                     all_nodes.append(node)
 
             if not all_nodes:
                 raise EmptyDocumentError("文件切分後無任何有效文字切片。")
 
-            vector_store = self.vector_store_service.get_vector_store()
-            storage_context = StorageContext.from_defaults(vector_store=vector_store)
-            VectorStoreIndex(
-                nodes=all_nodes,
-                storage_context=storage_context,
-                embed_model=self.embed_model,
-            )
+            if not self.vector_store_service.collection_exists():
+                with self._collection_init_lock:
+                    vector_store = self.vector_store_service.get_vector_store()
+                    storage_context = StorageContext.from_defaults(vector_store=vector_store)
+                    VectorStoreIndex(
+                        nodes=all_nodes,
+                        storage_context=storage_context,
+                        embed_model=self.embed_model,
+                    )
+            else:
+                vector_store = self.vector_store_service.get_vector_store()
+                storage_context = StorageContext.from_defaults(vector_store=vector_store)
+                VectorStoreIndex(
+                    nodes=all_nodes,
+                    storage_context=storage_context,
+                    embed_model=self.embed_model,
+                )
             vectors_written = True
             self.vector_store_service.ensure_payload_indexes()
 
             return IngestResponse(
-                doc_id=doc_id,
+                doc_id=resolved_doc_id,
                 filename=safe_filename,
                 dept_id=normalized_dept,
                 chunks_count=len(all_nodes),
@@ -180,10 +238,14 @@ class RagEngine:
         except Exception:
             if vectors_written:
                 try:
-                    self.vector_store_service.delete_document_vectors(doc_id)
+                    self.vector_store_service.delete_document_vectors(resolved_doc_id)
                 except Exception as cleanup_exc:  # pragma: no cover - best-effort rollback
-                    logger.warning("Failed to rollback Qdrant vectors for %s: %s", doc_id, cleanup_exc)
-            if saved_path.exists():
+                    logger.warning(
+                        "Failed to rollback Qdrant vectors for %s: %s",
+                        resolved_doc_id,
+                        cleanup_exc,
+                    )
+            if saved_path is not None and saved_path.exists():
                 saved_path.unlink(missing_ok=True)
             raise
 
@@ -212,15 +274,22 @@ class RagEngine:
         allowed_depts = (
             ["general"] if request.dept_id == "general" else [request.dept_id, "general"]
         )
-        filters = MetadataFilters(
-            filters=[
+        metadata_filters = [
+            MetadataFilter(
+                key="dept_id",
+                value=allowed_depts,
+                operator=FilterOperator.IN,
+            )
+        ]
+        if request.company_uid:
+            metadata_filters.append(
                 MetadataFilter(
-                    key="dept_id",
-                    value=allowed_depts,
-                    operator=FilterOperator.IN,
+                    key="company_uid",
+                    value=request.company_uid,
+                    operator=FilterOperator.EQ,
                 )
-            ]
-        )
+            )
+        filters = MetadataFilters(filters=metadata_filters)
 
         vector_store = self.vector_store_service.get_vector_store()
         index = VectorStoreIndex.from_vector_store(
@@ -269,6 +338,10 @@ class RagEngine:
                     page_number=page_number,
                     score=score,
                     snippet=snippet,
+                    company_uid=_opt_str(metadata.get("company_uid")),
+                    company_name=_opt_str(metadata.get("company_name")),
+                    product_code=_opt_str(metadata.get("product_code")),
+                    product_name=_opt_str(metadata.get("product_name")),
                 )
             )
 

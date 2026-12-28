@@ -41,9 +41,13 @@ class Settings(BaseSettings):
 
     # Storage & Parsing
     upload_dir: str = "/app/uploads"
+    insurance_data_dir: str = "/app/insurance_clauses"
     docling_do_ocr: bool = False
     chunk_size: int = 512
     chunk_overlap: int = 64
+    embed_batch_size: int = 32
+    insurance_default_concurrency: int = 6
+    insurance_request_timeout_seconds: float = 30.0
 
     @field_validator("qdrant_url", "llm_base_url", "embed_base_url", mode="before")
     @classmethod
